@@ -1,0 +1,4 @@
+{
+  "image": "mcr.microsoft.com/dotnet/sdk:10.0",
+  "test": "dotnet test"
+}

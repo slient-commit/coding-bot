@@ -1,0 +1,17 @@
+[Unit]
+Description=Autonomous coding bot (Jira -> Claude Code -> Gitea -> Slack)
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/coding-bot
+ExecStart=/usr/bin/node --env-file=/opt/coding-bot/.env src/index.js
+Restart=always
+RestartSec=10
+# Needs Docker socket access; run as a user in the docker group.
+User=coding-bot
+
+[Install]
+WantedBy=multi-user.target

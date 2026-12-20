@@ -1,0 +1,4 @@
+{
+  "image": "node:20",
+  "test": "npm ci && npx ng test --watch=false --browsers=ChromeHeadless"
+}

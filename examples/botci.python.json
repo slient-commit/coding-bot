@@ -1,0 +1,4 @@
+{
+  "image": "python:3.12",
+  "test": "pip install -r requirements.txt && pytest"
+}

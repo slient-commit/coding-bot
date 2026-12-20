@@ -1,0 +1,4 @@
+.env
+tickets/
+data/
+node_modules/

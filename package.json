@@ -1,0 +1,13 @@
+{
+  "name": "coding-bot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20.6" },
+  "scripts": {
+    "start": "node --env-file=.env src/index.js",
+    "web": "node --env-file=.env src/web.js",
+    "logs": "node src/logs.js",
+    "test": "SKIP_ENV_CHECK=1 node test/selfcheck.js"
+  }
+}

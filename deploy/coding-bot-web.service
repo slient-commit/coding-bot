@@ -1,0 +1,14 @@
+[Unit]
+Description=coding-bot log viewer (localhost read-only web UI)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/coding-bot
+ExecStart=/usr/bin/node --env-file=/opt/coding-bot/.env src/web.js
+Restart=always
+RestartSec=10
+User=coding-bot
+
+[Install]
+WantedBy=multi-user.target
