@@ -13,6 +13,16 @@ function ravenRequest(method, path, body) {
   const r = config.ravendb;
   if (!r) throw new Error('RavenDB not configured (set RAVENDB_URL / RAVENDB_CERT_PATH / RAVENDB_CERT_PASSWORD)');
   const url = new URL(r.url + path);
+
+  // Client identity: a .crt + .key pair (PEM) if given, else a .pfx bundle.
+  const identity = r.keyPath
+    ? { cert: readFileSync(r.certPath), key: readFileSync(r.keyPath) }
+    : { pfx: readFileSync(r.certPath), passphrase: r.certPassword };
+
+  // Trust the server cert via an explicit CA, else reuse the client .crt as the CA
+  // (RavenDB often signs the server cert with the same certificate). .pfx can't be a CA.
+  const ca = r.caPath ? readFileSync(r.caPath) : (r.keyPath ? readFileSync(r.certPath) : undefined);
+
   return new Promise((resolve, reject) => {
     const req = request(
       {
@@ -20,8 +30,11 @@ function ravenRequest(method, path, body) {
         hostname: url.hostname,
         port: url.port,
         path: url.pathname + url.search,
-        pfx: readFileSync(r.certPath),
-        passphrase: r.certPassword,
+        ...identity,
+        // RavenDB clusters use a private CA. Trust it via RAVENDB_CA_PATH (PEM), or set
+        // RAVENDB_INSECURE=true to skip server verification (read-only tool on a trusted network).
+        ca,
+        rejectUnauthorized: !r.insecure,
         headers: body ? { 'Content-Type': 'application/json' } : {},
       },
       res => {
@@ -80,6 +93,14 @@ async function main() {
     catch { console.log(out); }
   } catch (err) {
     console.error(err.message);
+    if (/mac verify failure/i.test(err.message)) {
+      console.error('hint: wrong PFX password. RavenDB client certs are usually password-less — ' +
+        'leave RAVENDB_CERT_PASSWORD empty (or unset) unless you set one when exporting the cert.');
+    }
+    if (/unable to verify|self.signed|UNABLE_TO_VERIFY|DEPTH_ZERO/i.test(err.message)) {
+      console.error('hint: cannot verify RavenDB\'s server certificate (private CA). Either set ' +
+        'RAVENDB_CA_PATH to the cluster CA (PEM), or RAVENDB_INSECURE=true on a trusted network.');
+    }
     process.exit(1);
   }
 }

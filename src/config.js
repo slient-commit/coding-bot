@@ -18,13 +18,11 @@ if (missing.length && !process.env.SKIP_ENV_CHECK) {
   process.exit(1);
 }
 
-// RavenDB is optional; if the URL is set, the rest must be too.
-if (process.env.RAVENDB_URL && !process.env.SKIP_ENV_CHECK) {
-  const ravenMissing = ['RAVENDB_CERT_PATH', 'RAVENDB_CERT_PASSWORD'].filter(k => !process.env[k]);
-  if (ravenMissing.length) {
-    console.error(`RAVENDB_URL is set but missing: ${ravenMissing.join(', ')}`);
-    process.exit(1);
-  }
+// RavenDB is optional; if the URL is set, we need the cert path. The password is optional —
+// RavenDB client certs are usually exported without one.
+if (process.env.RAVENDB_URL && !process.env.RAVENDB_CERT_PATH && !process.env.SKIP_ENV_CHECK) {
+  console.error('RAVENDB_URL is set but RAVENDB_CERT_PATH is missing');
+  process.exit(1);
 }
 
 export const config = {
@@ -51,7 +49,10 @@ export const config = {
   ravendb: process.env.RAVENDB_URL ? {
     url: process.env.RAVENDB_URL.replace(/\/$/, ''),
     certPath: process.env.RAVENDB_CERT_PATH,
-    certPassword: process.env.RAVENDB_CERT_PASSWORD,
+    keyPath: process.env.RAVENDB_KEY_PATH || '',           // set this (+ a .crt certPath) for PEM auth
+    certPassword: process.env.RAVENDB_CERT_PASSWORD || '', // only for .pfx; RavenDB certs usually have none
+    caPath: process.env.RAVENDB_CA_PATH || '',             // PEM CA to trust the server cert
+    insecure: process.env.RAVENDB_INSECURE === 'true',     // skip server verification (trusted net)
     database: process.env.RAVENDB_DATABASE || '',
   } : null,
   // Persisted outside the projects/ working copies.
