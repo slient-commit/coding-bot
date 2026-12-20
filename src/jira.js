@@ -23,25 +23,13 @@ async function jira(path, init = {}) {
 export async function nextIssues(max = 50) {
   const data = await jira('/rest/api/3/search/jql', {
     method: 'POST',
-    body: JSON.stringify({ jql, maxResults: max, fields: ['summary', 'description', 'labels'] }),
+    body: JSON.stringify({ jql, maxResults: max, fields: ['summary', 'description'] }),
   });
   return (data.issues || []).map(issue => ({
     key: issue.key,
     summary: issue.fields.summary,
     description: adfToText(issue.fields.description),
-    repos: resolveRepos(issue.fields),
   }));
-}
-
-// Which of the 7 repos a ticket touches: labels `repo-<name>` first, else a `repos: a, b` line.
-export function resolveRepos(fields) {
-  const fromLabels = (fields.labels || [])
-    .filter(l => l.startsWith('repo-'))
-    .map(l => l.slice('repo-'.length));
-  if (fromLabels.length) return fromLabels;
-
-  const m = adfToText(fields.description).match(/repos?\s*:\s*([^\n]+)/i);
-  return m ? m[1].split(',').map(s => s.trim()).filter(Boolean) : [];
 }
 
 // Flatten Atlassian Document Format (or a plain string) to text — we only need its words.

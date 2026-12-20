@@ -19,9 +19,9 @@ projects/              # PROJECTS_DIR (default ../projects) = Claude's cwd + cod
 ## How it works
 One long-running process. Each cycle:
 1. Poll Jira for tickets in **Work in Progress** assigned to the bot (`JIRA_BOT_JQL`); pick the first it hasn't already completed.
-2. Resolve which repos it touches (labels `repo-<name>`, or a `repos: a, b` line).
-3. **The bot owns git**: for each affected repo → `fetch`, hard-reset to **`develop`** at origin, `clean` (keeping `.botci.json`). Clones on first use.
-4. Generate `.mcp.json` (Serena code-index) + workspace `CLAUDE.md`, then run `claude -p` **once** over `projects/`. Claude works and writes its **outcome** to `.bot-meta.json`.
+2. **Discover** all projects (every git repo cloned in `projects/`) — tickets don't name repos; Claude locates the target.
+3. **The bot owns git**: **every** discovered repo → `fetch`, hard-reset to **`develop`** at origin, `clean` (keeping `.botci.json`). A repo that can't reset (no `develop`) is skipped with a Slack warning.
+4. Generate `.mcp.json` (Serena code-index over all of `projects/`) + workspace `CLAUDE.md`, then run `claude -p` **once**. Claude **locates** the right project(s)/sub-project(s), edits them, and writes its **outcome** to `.bot-meta.json`. The bot PRs whatever actually changed.
 5. Act on the outcome:
    - **done** → test each changed repo in Docker (`docs` repos skip); if all pass, open one branch `<type>/<TICKET>_<slug>` off develop (Claude picks `type`), push + PR per repo into develop, cross-link. **Ticket stays in Work in Progress** (a human reviews the PR → Test Dev). A test failure or no-changes → **Ready**.
    - **blocked** (needs another dev's ticket) → move to **Blocked** + a brief comment.

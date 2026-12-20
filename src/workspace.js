@@ -1,4 +1,4 @@
-import { readFile, writeFile, appendFile } from 'node:fs/promises';
+import { readFile, writeFile, appendFile, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.js';
@@ -6,6 +6,18 @@ import { run } from './exec.js';
 import * as gitea from './gitea.js';
 
 const projectsDir = config.projectsDir;
+
+// Every project the bot manages = each git repo cloned under projects/. Tickets don't name repos;
+// Claude locates the target itself, so the bot works over the whole discovered set.
+export async function listRepos() {
+  if (!existsSync(projectsDir)) return [];
+  const entries = await readdir(projectsDir, { withFileTypes: true });
+  const repos = [];
+  for (const e of entries) {
+    if (e.isDirectory() && existsSync(join(projectsDir, e.name, '.git'))) repos.push(e.name);
+  }
+  return repos;
+}
 
 // Make .botci.json local-only without touching the repo: add it to .git/info/exclude.
 async function excludeBotCI(dir) {
@@ -23,6 +35,7 @@ export async function ensureAndReset(repo, base) {
   if (!existsSync(join(dir, '.git'))) {
     await gitea.cloneBase(repo, dir, base); // clone -b <base>; fails loudly if base is missing
   } else {
+    await gitea.setAuthRemote(dir, repo); // ensure fetch/push use the bot token
     await run('git', ['-C', dir, 'fetch', 'origin']);
     await run('git', ['-C', dir, 'checkout', '-f', base]); // discard any leftover changes
     await run('git', ['-C', dir, 'reset', '--hard', `origin/${base}`]);
@@ -74,6 +87,7 @@ export async function readBotMeta() {
 
 // Write the Serena code-index MCP config + a workspace CLAUDE.md the model reads automatically.
 export async function writeContextFiles(key, summary, repos) {
+  const repoList = repos.length ? repos.join(', ') : '(none discovered)';
   const [command, ...args] = config.serenaCmd.split(' ');
   await writeFile(
     join(projectsDir, '.mcp.json'),
@@ -93,7 +107,12 @@ export async function writeContextFiles(key, summary, repos) {
 
 **Task:** ${summary}
 
-**In-scope repos (edit only these):** ${repos.join(', ')}
+**Projects available here:** ${repoList}
+
+The ticket does **not** say which project to change. Figure it out: use the code-index to locate where
+this feature/bug lives, then edit the right files — possibly across several projects and their
+sub-projects (.NET \`.csproj\`, Python packages). Edit **only** what the ticket needs; leave everything
+else untouched. If you can't confidently locate it, use \`needs-info\` below instead of guessing.
 
 ## Rules
 - Do **not** run git, commit, push, or switch branches — the bot handles all git.

@@ -106,17 +106,20 @@ sudo -u coding-bot git clone https://gitea.your-org.com/your-org/coding-bot.git 
 No `npm install` is needed — the bot has **zero runtime dependencies** (it uses Node's built-in
 `fetch`, `node:sqlite`, `node:http`, `node:https`).
 
-The bot expects a **`projects/` folder beside it** holding persistent clones of your repos:
+The bot expects a **`projects/` folder beside it** holding persistent clones of **all** your repos.
+This is important: tickets don't name repos, so the bot discovers the full set from this folder and
+Claude searches across it to find where each change belongs. **Clone every project you want the bot to
+work on** (on `develop`):
 ```
 /opt/projects/<repo>/     (default is ../projects relative to the bot; override with PROJECTS_DIR)
 ```
-You don't have to pre-clone them — the bot clones each repo into `projects/` on first use (on
-`develop`). Pre-cloning just makes the first ticket faster:
 ```bash
 sudo -u coding-bot mkdir -p /opt/projects
+# one clone per project (do this for all of them, including the docs project):
 sudo -u coding-bot git clone -b develop https://gitea.your-org.com/your-org/<repo>.git /opt/projects/<repo>
 ```
-Set `PROJECTS_DIR=/opt/projects` in `.env` (§8).
+Set `PROJECTS_DIR=/opt/projects` in `.env` (§8). A project missing a `develop` branch is skipped (with a
+Slack warning) rather than blocking tickets. Add a new project later by cloning it here — no config change.
 
 ---
 
@@ -173,12 +176,12 @@ You assign a ticket to the bot and move it to  →  Work in Progress   (the bot 
   / `JIRA_STATUS_READY` (defaults `Blocked` / `Ready`). It never moves tickets to Test Dev — a human does
   that after reviewing the PR. Success **leaves the ticket in Work in Progress** and the bot remembers it
   so it won't re-work it.
-- **Tell the bot which repos a ticket touches** — two supported ways:
-  - **Labels** (preferred): add `repo-api`, `repo-web`, etc. to the issue (one per affected repo).
-  - **Description line**: include `repos: api, web` anywhere in the description.
-- Workflow: assign the ticket to the bot account, make sure the repos are specified, then move it to
-  **Work in Progress**. If it comes back to **Ready** with a question, update the description and move it
-  to Work in Progress again.
+- **Tickets don't name repos.** Claude reads the summary + description, then uses the code-index to
+  locate which project(s)/sub-project(s) the change belongs in and edits them — so the bot must have
+  **all** your repos cloned in `projects/` (that's how it knows the universe; see §4). Write a clear
+  description; that's all Claude gets.
+- Workflow: assign the ticket to the bot account and move it to **Work in Progress**. If it comes back to
+  **Ready** with a question, update the description and move it to Work in Progress again.
 
 The polling query (`JIRA_BOT_JQL`) defaults to:
 ```
@@ -283,9 +286,9 @@ cd /opt/coding-bot
 # 9.1 Pure-function self-check (no secrets needed):
 sudo -u coding-bot npm test            # expect: "selfcheck ok"
 
-# 9.2 Dry run: create ONE test ticket in Jira, assigned to the bot, with a
-#     repo-<one-test-repo> label and a trivial task like "add a hello function
-#     and a test". Move it to "Work in Progress". Then run the bot foreground:
+# 9.2 Dry run: create ONE test ticket in Jira, assigned to the bot, with a clear
+#     description of a trivial change in one of your cloned projects (e.g. "add a
+#     /health endpoint to the API"). Move it to "Work in Progress", then run foreground:
 sudo -u coding-bot npm start
 ```
 
@@ -358,7 +361,8 @@ ssh -L 8787:localhost:8787 coding-bot-server
 |---|---|
 | `Missing required env vars: …` on start | A value is blank in `.env`. Fill it. |
 | Startup exits immediately | Node < 20.6 (`node --version`), or `.env` unreadable (`chmod 600`, owned by `coding-bot`). |
-| Ticket → `Ready`, "No repos declared" | Add a `repo-<name>` label or a `repos:` line to the issue. |
+| Ticket → `Ready`, "No projects found" | Clone your repos into `projects/` (§4) — the bot discovers them there. |
+| Ticket → `Ready`, "No changes produced" | Claude couldn't locate the target — make the ticket description more specific. |
 | Ticket → `Ready`, "has no .botci.json" | Add a local `.botci.json` in `projects/<repo>/` (§7). |
 | Ticket → `Ready`, clone/checkout of `develop` fails | The repo has no `develop` branch — create it, or set `"baseBranch"` in its `.botci.json`. |
 | Bot keeps re-picking a finished ticket | It should skip tickets with a logged `done`; if the log DB was wiped, move the ticket to Test Dev. |

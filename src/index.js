@@ -33,30 +33,46 @@ async function processIssue(issue) {
 }
 
 async function runIssue(issue, log) {
-  const { key, summary, description, repos } = issue;
+  const { key, summary, description } = issue;
 
+  // Tickets don't name repos — the bot works over every project cloned in projects/.
+  const repos = await workspace.listRepos();
   if (!repos.length) {
-    await toReady(key, summary, 'No repos declared — add a repo-<name> label or a `repos:` line, then move back to Work in Progress.', log);
+    await toReady(key, summary, `No projects found in ${config.projectsDir} — clone your repos there first.`, log);
     return;
   }
 
-  log.log('resolve', `repos: ${repos.join(', ')}`);
-
-  // Bring every affected repo to a clean base (develop) at origin's latest. Bot owns git.
+  // Reset every project to a clean base (develop). Resilient: a repo that can't reset (no develop,
+  // fetch error) is skipped with a warning, never blocking the ticket. `ready` = the usable set.
   const bases = {};
+  const ready = [];
+  const failed = [];
   for (const repo of repos) {
     const base = await workspace.baseBranchFor(repo);
-    bases[repo] = base;
-    await workspace.ensureAndReset(repo, base); // throws → caught → Ready
-    log.log('clone', `reset to ${base}`, null, 'info', repo);
+    try {
+      await workspace.ensureAndReset(repo, base);
+      bases[repo] = base;
+      ready.push(repo);
+    } catch (err) {
+      failed.push(repo);
+      log.warn('clone', `skipped ${repo}: ${err.message.slice(0, 200)}`, null, repo);
+    }
   }
+  if (failed.length) await notify(`:warning: ${key} — skipped repos that wouldn't reset to base: ${failed.join(', ')}`);
+  if (!ready.length) {
+    await toReady(key, summary, 'No projects could be reset to their base branch — check develop branches / access.', log);
+    return;
+  }
+  log.log('resolve', `${ready.length} project(s) ready; Claude will locate the target(s)`);
 
-  // Generate the Serena MCP config + workspace CLAUDE.md, then let Claude work + decide the outcome.
-  await workspace.writeContextFiles(key, summary, repos);
+  // Generate the Serena MCP config + workspace CLAUDE.md, then let Claude locate + make the change.
+  await workspace.writeContextFiles(key, summary, ready);
   const prompt =
     `Jira ${key}: ${summary}\n\n${description}\n\n` +
-    `In-scope repos (edit only these): ${repos.join(', ')}. ` +
-    `Do not run git. When done, write .bot-meta.json with your outcome (done | blocked | needs-info). See CLAUDE.md.`;
+    `The ticket does not name a project. All projects are checked out as subfolders here — use the ` +
+    `code-index to find where this belongs and edit the right files (across projects/sub-projects as ` +
+    `needed). Do not run git. When done, write .bot-meta.json with your outcome ` +
+    `(done | blocked | needs-info). See CLAUDE.md.`;
   const coderOut = await code(prompt);
   log.log('code', 'claude code finished', { outputTail: coderOut });
 
@@ -77,10 +93,10 @@ async function runIssue(issue, log) {
     return;
   }
 
-  // outcome === 'done' → verify real changes, test, then PR.
-  const changed = await workspace.changedRepos(repos);
+  // outcome === 'done' → which projects did Claude actually change?
+  const changed = await workspace.changedRepos(ready);
   if (!changed.length) {
-    await toReady(key, summary, 'Coder produced no changes — needs clearer specification or scope.', log);
+    await toReady(key, summary, 'No changes produced — Claude could not confidently locate the target; needs clearer spec.', log);
     return;
   }
 
@@ -133,7 +149,7 @@ async function main() {
       const issue = issues.find(i => !hasCompleted(i.key));
       if (!issue) { await sleep(config.pollIntervalMs); continue; }
 
-      console.log(`picked ${issue.key} (${issue.repos.join(', ') || 'no repos'})`);
+      console.log(`picked ${issue.key}: ${issue.summary}`);
       await notify(`:arrow_forward: ${issue.key} *${issue.summary}* — picked up`);
       await processIssue(issue);
     } catch (err) {

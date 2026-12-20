@@ -15,6 +15,12 @@ export async function cloneBase(repo, dest, base) {
   await run('git', ['clone', '-b', base, cloneUrl(repo), dest]);
 }
 
+// Point an existing clone's origin at the token-authed URL, so fetch/push work even when a human
+// cloned the repo without the bot's credentials.
+export async function setAuthRemote(dir, repo) {
+  await run('git', ['-C', dir, 'remote', 'set-url', 'origin', cloneUrl(repo)]);
+}
+
 // Create the conventional branch off the current (base) HEAD, commit, push.
 export async function createBranchCommitPush(dir, branch, message) {
   await run('git', ['-C', dir, 'checkout', '-b', branch]);

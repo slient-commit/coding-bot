@@ -1,28 +1,19 @@
 import assert from 'node:assert/strict';
-import { adfToText, resolveRepos } from '../src/jira.js';
+import { adfToText } from '../src/jira.js';
 import { createLogger, clip } from '../src/logger.js';
 import { branchName, slugify } from '../src/branch.js';
 
-// adfToText flattens an Atlassian doc to plain text.
+// adfToText flattens an Atlassian doc to plain text (the ticket description Claude reads).
 const adf = {
   type: 'doc',
   content: [
-    { type: 'paragraph', content: [{ type: 'text', text: 'Fix the thing.' }] },
-    { type: 'paragraph', content: [{ type: 'text', text: 'repos: api, web' }] },
+    { type: 'paragraph', content: [{ type: 'text', text: 'Fix the login error.' }] },
+    { type: 'paragraph', content: [{ type: 'text', text: 'Affects the admin page.' }] },
   ],
 };
-assert.equal(adfToText(adf), 'Fix the thing.\nrepos: api, web\n');
+assert.equal(adfToText(adf), 'Fix the login error.\nAffects the admin page.\n');
 assert.equal(adfToText(null), '');
 assert.equal(adfToText('plain'), 'plain');
-
-// resolveRepos prefers repo-* labels.
-assert.deepEqual(resolveRepos({ labels: ['repo-api', 'repo-web', 'bug'] }), ['api', 'web']);
-
-// Falls back to a `repos:` line in the description when no labels.
-assert.deepEqual(resolveRepos({ labels: ['bug'], description: adf }), ['api', 'web']);
-
-// Nothing declared → empty (bot will flag Needs Attention).
-assert.deepEqual(resolveRepos({ labels: [], description: null }), []);
 
 // clip truncates long strings, keeps the tail, leaves short ones alone.
 assert.equal(JSON.parse(clip({ s: 'x'.repeat(5000) })).s.length, 2048);
