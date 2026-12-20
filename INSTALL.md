@@ -52,6 +52,27 @@ sudo npm install -g @anthropic-ai/claude-code
 claude --version
 ```
 
+### 2.5 Code-index service (Serena) + language servers
+The bot points [Serena](https://github.com/oraios/serena) (an LSP-backed MCP server) at your
+`projects/` folder so Claude understands cross-project structure — .NET `.sln`/project references and
+Python package↔API imports. Serena runs on demand via `uv`:
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh      # installs uv/uvx
+# smoke-test that Serena resolves (first run downloads it):
+uvx --from git+https://github.com/oraios/serena serena --help | head -5
+```
+Serena drives per-language LSP servers. Install the ones you need:
+```bash
+# .NET — the SDK ships the C# language server used by Serena
+# (install .NET SDK 10 per https://learn.microsoft.com/dotnet/core/install/linux)
+# Python:
+pipx install pyright        # or: npm i -g pyright
+# TypeScript/Angular:
+sudo npm i -g typescript typescript-language-server
+```
+If Serena or a language server is missing, the bot still runs — Claude falls back to plain file
+navigation and logs a warning. Override the launch command with `SERENA_CMD` in `.env`.
+
 ---
 
 ## 3. Create a service user
@@ -81,7 +102,19 @@ sudo -u coding-bot git clone https://gitea.your-org.com/your-org/coding-bot.git 
 ```
 
 No `npm install` is needed — the bot has **zero runtime dependencies** (it uses Node's built-in
-`fetch`, `node:sqlite`, `node:http`).
+`fetch`, `node:sqlite`, `node:http`, `node:https`).
+
+The bot expects a **`projects/` folder beside it** holding persistent clones of your repos:
+```
+/opt/projects/<repo>/     (default is ../projects relative to the bot; override with PROJECTS_DIR)
+```
+You don't have to pre-clone them — the bot clones each repo into `projects/` on first use (on
+`develop`). Pre-cloning just makes the first ticket faster:
+```bash
+sudo -u coding-bot mkdir -p /opt/projects
+sudo -u coding-bot git clone -b develop https://gitea.your-org.com/your-org/<repo>.git /opt/projects/<repo>
+```
+Set `PROJECTS_DIR=/opt/projects` in `.env` (§8).
 
 ---
 
@@ -107,6 +140,19 @@ No `npm install` is needed — the bot has **zero runtime dependencies** (it use
 ### 5.4 Anthropic API key
 From https://console.anthropic.com → **API Keys → Create Key**. Copy it.
 
+### 5.5 RavenDB client certificate (optional, read-only)
+Lets Claude inspect real data while fixing data-shaped bugs and writing migrations.
+1. In RavenDB Studio, generate/export a **client certificate** (`.pfx`) with **Read-only** clearance
+   for the database(s) the bot should see (read-only at the DB is defense-in-depth beyond the CLI).
+2. Put it on the server, readable only by the bot:
+   ```bash
+   sudo -u coding-bot mkdir -p /opt/coding-bot/secrets
+   # copy raven.pfx into /opt/coding-bot/secrets/, then:
+   sudo chmod 600 /opt/coding-bot/secrets/raven.pfx
+   ```
+3. You'll set `RAVENDB_URL`, `RAVENDB_CERT_PATH`, `RAVENDB_CERT_PASSWORD`, `RAVENDB_DATABASE` in §8.
+   Skip this whole step if you don't need RavenDB access.
+
 ---
 
 ## 6. Configure the Jira workflow
@@ -126,6 +172,10 @@ Ready for Dev  --(bot picks up)-->  In Progress  --(PR opened)-->  In Review
   - **Description line**: include `repos: api, web` anywhere in the description.
 - Assign tickets to the bot account and move them to **Ready for Dev** when they're ready to work.
 
+**Branching:** the bot branches off **`develop`** and opens PRs back into it, naming the branch
+`<type>/<TICKET>_<slug>` (e.g. `fix/OMNISSIUM-1532_fixing_login_error_message`). Claude picks the
+`type`. If a repo uses a different base, set `"baseBranch"` in that repo's `.botci.json` (§7).
+
 The polling query is `JIRA_BOT_JQL` in `.env` — keep it narrow so the bot only grabs what you intend:
 ```
 project = DEV AND status = "Ready for Dev" AND assignee = currentUser() ORDER BY created ASC
@@ -133,26 +183,43 @@ project = DEV AND status = "Ready for Dev" AND assignee = currentUser() ORDER BY
 
 ---
 
-## 7. Add `.botci.json` to each of your 7 repos
+## 7. Add a local `.botci.json` to each project
 
-The bot never guesses how to test a stack — each repo declares its own Docker image + test command
-in a `.botci.json` at its root. Commit one to every repo. Examples live in [examples/](examples/):
+The bot never guesses how to test a stack — each project declares its own Docker image + test command
+in a `.botci.json` at its root, **inside `projects/<repo>/`**. This file is **local-only, never
+committed** (the bot adds it to `.git/info/exclude` automatically; you can also list it in the repo's
+`.gitignore`). Examples live in [examples/](examples/):
 
 ```jsonc
-// .NET Core 10 repo
+// .NET solution (one dotnet test at the root; MSBuild resolves inter-project references)
 { "image": "mcr.microsoft.com/dotnet/sdk:10.0", "test": "dotnet test" }
 
-// Angular repo
+// Angular
 { "image": "node:20", "test": "npm ci && npx ng test --watch=false --browsers=ChromeHeadless" }
 
-// Node (native) repo
+// Node (native)
 { "image": "node:20", "test": "npm ci && npm test" }
 
-// Python repo
-{ "image": "python:3.12", "test": "pip install -r requirements.txt && pytest" }
+// Python monorepo — editable-install local packages so the API can import them
+{ "image": "python:3.12", "test": "pip install -e ./packages/pkg-a && pip install -r api/requirements.txt && pytest" }
+
+// Docs-only project — never tested, always available to Claude as context
+{ "kind": "docs" }
+
+// Optional per-repo base override (if a repo doesn't use develop)
+{ "image": "node:20", "test": "npm test", "baseBranch": "main" }
 ```
 
-A changed repo with **no** `.botci.json` sends the ticket to `Needs Attention` + a Slack warning.
+Place them:
+```bash
+sudo -u coding-bot nano /opt/projects/<repo>/.botci.json
+```
+A changed **code** repo with no `.botci.json` sends the ticket to `Needs Attention` + a Slack warning.
+
+Also recommended: commit a **`CLAUDE.md`** at each repo's root describing its structure (which project
+is the API, which are libraries, build order) — Claude Code loads it automatically. See
+[examples/repo-CLAUDE.md](examples/repo-CLAUDE.md). This is how the .NET solution/project split and the
+Python package/API split get communicated.
 
 > **Pre-pull the images** so the first ticket isn't slow (optional):
 > ```bash
@@ -184,10 +251,15 @@ Reference:
 | `GITEA_BASE_URL` | `https://gitea.your-org.com` | |
 | `GITEA_TOKEN` | *(from 5.2)* | |
 | `GITEA_OWNER` | `your-org` | org/user owning the repos |
-| `GITEA_BASE_BRANCH` | `main` | PR target branch |
+| `GITEA_BASE_BRANCH` | `develop` | branch to base off and target PRs at |
 | `SLACK_WEBHOOK_URL` | *(from 5.3)* | |
 | `ANTHROPIC_API_KEY` | `sk-ant-…` | |
-| `WORKDIR` | `./tickets` | scratch clones (wiped each run) |
+| `PROJECTS_DIR` | `../projects` | persistent clones folder (abs path recommended, e.g. `/opt/projects`) |
+| `SERENA_CMD` | *(built-in default)* | override the Serena launch command (§2.5) |
+| `RAVENDB_URL` | *(optional)* | set to enable the read-only query tool (§5.5) |
+| `RAVENDB_CERT_PATH` | `/opt/coding-bot/secrets/raven.pfx` | PFX client cert |
+| `RAVENDB_CERT_PASSWORD` | *(pfx password)* | |
+| `RAVENDB_DATABASE` | `YourDbName` | default database for queries |
 | `POLL_INTERVAL_MS` | `30000` | how often to check Jira |
 | `CODER_TIMEOUT_MS` | `1800000` | max per coding/test step (30 min) |
 | `LOG_DB_PATH` | `./data/coding-bot.db` | log database |
@@ -211,11 +283,19 @@ sudo -u coding-bot npm start
 ```
 
 Watch the output. You should see, in order:
-`picked DEV-xxx → resolve → clone → code → test → pr → done`, a PR appear in Gitea, the Jira issue
-move to **In Review** with the PR link, and a Slack message. Press `Ctrl+C` to stop.
+`picked DEV-xxx → resolve → clone (reset to develop) → code → test → pr → done`, a PR appear in Gitea
+on a branch like `fix/DEV-xxx_<slug>` into `develop`, the Jira issue move to **In Review** with the
+PR link, and a Slack message. Press `Ctrl+C` to stop.
 
 If it goes to **Needs Attention** instead, read the Slack message and the logs (§11) — common causes
-are a missing `.botci.json`, a failing test, or a Jira status name mismatch.
+are a missing `.botci.json`, a missing `develop` branch, a failing test, or a Jira status name mismatch.
+
+**Optional — verify RavenDB read access** (if you set it up in §5.5):
+```bash
+sudo -u coding-bot npm run raven -- collections                 # lists collections + counts
+sudo -u coding-bot npm run raven -- query "from Users limit 3"  # a read query
+sudo -u coding-bot npm run raven -- delete users/1              # must be REFUSED (read-only)
+```
 
 ---
 
@@ -270,11 +350,14 @@ ssh -L 8787:localhost:8787 coding-bot-server
 | `Missing required env vars: …` on start | A value is blank in `.env`. Fill it. |
 | Startup exits immediately | Node < 20.6 (`node --version`), or `.env` unreadable (`chmod 600`, owned by `coding-bot`). |
 | Ticket → `Needs Attention`, "no repos declared" | Add a `repo-<name>` label or a `repos:` line to the issue. |
-| Ticket → `Needs Attention`, "has no .botci.json" | Commit `.botci.json` to that repo's root (§7). |
+| Ticket → `Needs Attention`, "has no .botci.json" | Add a local `.botci.json` in `projects/<repo>/` (§7). |
+| Ticket → `Needs Attention`, clone/checkout of `develop` fails | The repo has no `develop` branch — create it, or set `"baseBranch"` in its `.botci.json`. |
 | `No transition to "In Review"…` | Jira status name in `.env` doesn't match your workflow, or the transition isn't allowed from the current status. |
 | Tests always fail | Run the repo's `.botci.json` `test` command manually inside its image: `docker run --rm -v $PWD:/app -w /app <image> sh -c "<test>"`. |
 | `permission denied` on Docker | `coding-bot` not in `docker` group, or `docker.service` down (§3). |
 | `claude: command not found` | Install the CLI globally so it's on the service `PATH` (§2.4). |
+| Serena/code-index warning in logs | `uv`/Serena or a language server missing (§2.5). The bot still runs without it, just with less code context. |
+| `raven` refuses a read command | `RAVENDB_DATABASE` unset, cert/password wrong, or the cert lacks read access (§5.5). |
 | Clone/push 401 from Gitea | Token missing `write:repository` scope, or wrong `GITEA_OWNER`. |
 | Web view empty | No runs logged yet, or wrong `LOG_DB_PATH`. Confirm with `npm run logs -- --limit 5`. |
 

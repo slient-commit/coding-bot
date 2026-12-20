@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { adfToText, resolveRepos } from '../src/jira.js';
 import { createLogger, clip } from '../src/logger.js';
+import { branchName, slugify } from '../src/branch.js';
 
 // adfToText flattens an Atlassian doc to plain text.
 const adf = {
@@ -41,4 +42,21 @@ const errs = db.prepare("SELECT repo FROM events WHERE level='error'").all();
 assert.deepEqual(errs.map(r => r.repo), ['web']);
 assert.equal(db.prepare('SELECT COUNT(*) c FROM events WHERE ref=?').get('DEV-2').c, 1);
 
-console.log('selfcheck ok');
+// branch naming — the canonical example, plus sanitization and fallbacks.
+assert.equal(
+  branchName('fix', 'OMNISSIUM-1532', 'Fixing login error message'),
+  'fix/OMNISSIUM-1532_fixing_login_error_message',
+);
+assert.equal(slugify('  Hello, World!!  '), 'hello_world');
+assert.equal(slugify('a'.repeat(60)).length, 40);
+assert.equal(branchName('bogus', 'X-1', 'y'), 'chore/X-1_y'); // invalid type → chore
+assert.equal(branchName('feat', 'X-1', ''), 'feat/X-1');       // empty slug → no trailing _
+
+// raven CLI refuses anything outside the read-only allowlist (exit code 2).
+import('node:child_process').then(async ({ spawnSync }) => {
+  const r = spawnSync(process.execPath, ['src/raven.js', 'delete', 'users/1'],
+    { env: { ...process.env, SKIP_ENV_CHECK: '1' }, encoding: 'utf8' });
+  assert.equal(r.status, 2, 'raven must refuse non-read commands');
+  assert.match(r.stderr, /refused/);
+  console.log('selfcheck ok');
+});

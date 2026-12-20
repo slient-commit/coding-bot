@@ -1,0 +1,4 @@
+{
+  "image": "python:3.12",
+  "test": "pip install -e ./packages/pkg-a -e ./packages/pkg-b && pip install -r api/requirements.txt && pytest"
+}

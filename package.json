@@ -8,6 +8,7 @@
     "start": "node --env-file=.env src/index.js",
     "web": "node --env-file=.env src/web.js",
     "logs": "node src/logs.js",
+    "raven": "node --env-file=.env src/raven.js",
     "test": "SKIP_ENV_CHECK=1 node test/selfcheck.js"
   }
 }

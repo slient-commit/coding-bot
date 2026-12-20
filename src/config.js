@@ -1,3 +1,10 @@
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+// Bot install root (one level up from src/). Used to reference CLI tools by absolute
+// path from the model's cwd (which is PROJECTS_DIR, not the bot).
+const botRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+
 // Validate env once at startup — fail fast and loud if anything is missing.
 const REQUIRED = [
   'JIRA_BASE_URL', 'JIRA_EMAIL', 'JIRA_TOKEN', 'JIRA_BOT_JQL',
@@ -11,6 +18,15 @@ if (missing.length && !process.env.SKIP_ENV_CHECK) {
   process.exit(1);
 }
 
+// RavenDB is optional; if the URL is set, the rest must be too.
+if (process.env.RAVENDB_URL && !process.env.SKIP_ENV_CHECK) {
+  const ravenMissing = ['RAVENDB_CERT_PATH', 'RAVENDB_CERT_PASSWORD'].filter(k => !process.env[k]);
+  if (ravenMissing.length) {
+    console.error(`RAVENDB_URL is set but missing: ${ravenMissing.join(', ')}`);
+    process.exit(1);
+  }
+}
+
 export const config = {
   jira: {
     baseUrl: (process.env.JIRA_BASE_URL || '').replace(/\/$/, ''),
@@ -22,17 +38,28 @@ export const config = {
     baseUrl: (process.env.GITEA_BASE_URL || '').replace(/\/$/, ''),
     token: process.env.GITEA_TOKEN,
     owner: process.env.GITEA_OWNER,
-    baseBranch: process.env.GITEA_BASE_BRANCH || 'main',
+    baseBranch: process.env.GITEA_BASE_BRANCH || 'develop',
   },
   slackWebhook: process.env.SLACK_WEBHOOK_URL,
   anthropicKey: process.env.ANTHROPIC_API_KEY,
-  // Persisted outside tickets/ (which is wiped each run).
+  botRoot,
+  // Persistent working copies of all projects — sibling of the bot by default.
+  projectsDir: process.env.PROJECTS_DIR || join(botRoot, '..', 'projects'),
+  // Command that launches the Serena code-index MCP server (stdio).
+  serenaCmd: process.env.SERENA_CMD ||
+    'uvx --from git+https://github.com/oraios/serena serena start-mcp-server --context ide-assistant',
+  ravendb: process.env.RAVENDB_URL ? {
+    url: process.env.RAVENDB_URL.replace(/\/$/, ''),
+    certPath: process.env.RAVENDB_CERT_PATH,
+    certPassword: process.env.RAVENDB_CERT_PASSWORD,
+    database: process.env.RAVENDB_DATABASE || '',
+  } : null,
+  // Persisted outside the projects/ working copies.
   logDbPath: process.env.LOG_DB_PATH || './data/coding-bot.db',
   logWeb: {
     host: process.env.LOG_WEB_HOST || '127.0.0.1',
     port: Number(process.env.LOG_WEB_PORT || 8787),
   },
-  workdir: process.env.WORKDIR || './tickets',
   pollIntervalMs: Number(process.env.POLL_INTERVAL_MS || 30_000),
   coderTimeoutMs: Number(process.env.CODER_TIMEOUT_MS || 1_800_000),
   // Headless Claude Code needs unattended permissions. Override via env if you sandbox differently.

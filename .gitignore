@@ -1,4 +1,4 @@
 .env
-tickets/
 data/
+secrets/
 node_modules/

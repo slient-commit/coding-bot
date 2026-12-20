@@ -1,7 +1,7 @@
 import { config } from './config.js';
 import { run } from './exec.js';
 
-const { baseUrl, token, owner, baseBranch } = config.gitea;
+const { baseUrl, token, owner } = config.gitea;
 
 // Clone URL with the token embedded so git auth is non-interactive.
 function cloneUrl(repo) {
@@ -10,16 +10,24 @@ function cloneUrl(repo) {
   return u.toString();
 }
 
-export async function clone(repo, dest, branch) {
-  await run('git', ['clone', cloneUrl(repo), dest]);
-  await run('git', ['-C', dest, 'checkout', '-b', branch]);
+// Fresh clone directly on the base branch (fails if the base branch doesn't exist).
+export async function cloneBase(repo, dest, base) {
+  await run('git', ['clone', '-b', base, cloneUrl(repo), dest]);
 }
 
-export async function commitAndPush(dir, branch, message) {
+// Create the conventional branch off the current (base) HEAD, commit, push.
+export async function createBranchCommitPush(dir, branch, message) {
+  await run('git', ['-C', dir, 'checkout', '-b', branch]);
   await run('git', ['-C', dir, 'add', '-A']);
   await run('git', ['-C', dir, '-c', 'user.name=coding-bot', '-c', 'user.email=bot@local',
     'commit', '-m', message]);
   await run('git', ['-C', dir, 'push', 'origin', branch]);
+}
+
+// Return the working copy to base and drop the local feature branch (avoid buildup).
+export async function cleanupBranch(dir, base, branch) {
+  await run('git', ['-C', dir, 'checkout', base]);
+  await run('git', ['-C', dir, 'branch', '-D', branch]).catch(() => {});
 }
 
 async function giteaApi(path, body) {
@@ -32,8 +40,8 @@ async function giteaApi(path, body) {
   return res.json();
 }
 
-export async function createPR(repo, branch, title, body) {
-  const pr = await giteaApi(`/repos/${owner}/${repo}/pulls`, { head: branch, base: baseBranch, title, body });
+export async function createPR(repo, branch, base, title, body) {
+  const pr = await giteaApi(`/repos/${owner}/${repo}/pulls`, { head: branch, base, title, body });
   return { url: pr.html_url, number: pr.number };
 }
 

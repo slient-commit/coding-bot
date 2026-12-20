@@ -4,10 +4,13 @@ import { readBotCI } from './workspace.js';
 import { run } from './exec.js';
 
 // Run a repo's own test command inside its declared image. Throws if tests fail.
-export async function test(root, repo) {
-  const { image, test } = await readBotCI(root, repo);
-  const abs = resolve(join(root, repo));
-  return run('docker', ['run', '--rm', '-v', `${abs}:/app`, '-w', '/app', image, 'sh', '-c', test], {
-    timeoutMs: config.coderTimeoutMs,
-  });
+// Returns { skipped: true } for docs-only repos (nothing to test).
+export async function test(repo) {
+  const cfg = await readBotCI(repo);
+  if (cfg.kind === 'docs') return { skipped: true };
+  const abs = resolve(join(config.projectsDir, repo));
+  const out = await run('docker',
+    ['run', '--rm', '-v', `${abs}:/app`, '-w', '/app', cfg.image, 'sh', '-c', cfg.test],
+    { timeoutMs: config.coderTimeoutMs });
+  return { skipped: false, out };
 }
