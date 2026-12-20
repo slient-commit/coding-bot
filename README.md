@@ -39,6 +39,7 @@ Place a `.botci.json` at each project's root in `projects/` — **keep it out of
 ```
 - Docs-only project: `{ "kind": "docs" }` — never tested, always available as context.
 - Per-repo base override: add `"baseBranch": "main"` if a repo doesn't use `develop`.
+- The `test` command **must terminate** — use CI/non-watch flags (`ng test --watch=false`, `CI=true`, `vitest run`); a watch-mode or server command hangs until `TEST_TIMEOUT_MS` (default 20 min) then fails the ticket to Ready.
 - A changed code repo with no `.botci.json` → ticket moved to **Ready** (the bot never guesses the stack).
 
 Commit a `CLAUDE.md` at each repo root describing its structure (esp. .NET solutions, Python

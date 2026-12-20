@@ -99,11 +99,13 @@ async function runIssue(issue, log) {
     await toReady(key, summary, 'No changes produced — Claude could not confidently locate the target; needs clearer spec.', log);
     return;
   }
+  log.log('changed', changed.join(', '));
 
   // All-or-nothing: every changed code repo must pass tests before any PR is opened.
   const testResults = [];
   for (const repo of changed) {
     try {
+      log.log('test', 'running…', null, 'info', repo); // long/hung tests are now pinned to a named repo
       const r = await docker.test(repo);
       if (r.skipped) { log.log('test', 'skipped (docs)', null, 'info', repo); testResults.push(`:page_facing_up: ${repo} (docs)`); }
       else { log.log('test', 'passed', { testTail: r.out }, 'info', repo); testResults.push(`:white_check_mark: ${repo}`); }
