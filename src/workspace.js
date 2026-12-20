@@ -1,4 +1,4 @@
-import { readFile, writeFile, appendFile, readdir } from 'node:fs/promises';
+import { readFile, writeFile, appendFile, readdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.js';
@@ -85,6 +85,39 @@ export async function readBotMeta() {
   try { return JSON.parse(await readFile(p, 'utf8')); } catch { return null; }
 }
 
+const HANDOFFS = ['.bot-meta.json', '.bot-review.json', '.bot-pr.md'];
+
+// Remove last run's handoff files so a stale verdict/meta can't leak into this ticket.
+export async function clearHandoffs() {
+  for (const f of HANDOFFS) await rm(join(projectsDir, f), { force: true });
+}
+
+// Remove just the reviewer's verdict (so a round that fails to write it can't read a stale one).
+export async function clearReview() {
+  await rm(join(projectsDir, '.bot-review.json'), { force: true });
+}
+
+// Interpret the reviewer's .bot-review.json. Approved when it says LGTM or has no items.
+export function parseReview(obj) {
+  const items = Array.isArray(obj?.items) ? obj.items : [];
+  const approved = obj?.verdict === 'LGTM' || items.length === 0;
+  return { approved, items };
+}
+
+export async function readBotReview() {
+  const p = join(projectsDir, '.bot-review.json');
+  if (!existsSync(p)) return null;
+  try { return parseReview(JSON.parse(await readFile(p, 'utf8'))); } catch { return null; }
+}
+
+// The PR description the worker wrote (detailed, no signature), or null.
+export async function readBotPr() {
+  const p = join(projectsDir, '.bot-pr.md');
+  if (!existsSync(p)) return null;
+  const text = (await readFile(p, 'utf8')).trim();
+  return text || null;
+}
+
 // Soft-read each repo's .botci.json to tell Claude exactly how the bot will verify its work.
 async function describeTests(repos) {
   const lines = [];
@@ -146,7 +179,12 @@ else untouched. If you can't confidently locate it, use \`needs-info\` below ins
   \`\`\`
   \`type\` ∈ feat|fix|chore|refactor|docs|test|perf|build|ci|style. For \`blocked\`/\`needs-info\`,
   don't change code — just write the file. Keep \`message\` short and specific.
+- For a \`done\` outcome, also write **\`.bot-pr.md\`** — the pull-request description: what you changed
+  and why, in clear prose/bullets. **No signature, no "automated change" boilerplate.** This becomes the
+  PR body verbatim.
 - Every project you change **must have a passing automated test for your change** — see below.
+- A **reviewer** (another Claude) will inspect your diff and may return feedback items; the bot will send
+  them back to you to address, and this repeats until the review is clean. Expect to iterate.
 
 ## How your work is tested
 After you finish, the bot runs each changed project's test command in Docker:

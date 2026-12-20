@@ -13,11 +13,25 @@ export function slugify(text, max = 40) {
     .replace(/_+$/g, ''); // don't end on a trailing _ after the slice
 }
 
+// Validate/normalize a conventional type; unknown → 'chore'. Used for branch + PR title.
+export function normalizeType(type) {
+  const t = String(type || '').toLowerCase();
+  return TYPES.has(t) ? t : 'chore';
+}
+
 // Build the branch name. type falls back to 'chore'; slug falls back to the key.
 export function branchName(type, key, slug) {
-  const t = TYPES.has(String(type).toLowerCase()) ? String(type).toLowerCase() : 'chore';
   const s = slugify(slug);
-  return s ? `${t}/${key}_${s}` : `${t}/${key}`;
+  return s ? `${normalizeType(type)}/${key}_${s}` : `${normalizeType(type)}/${key}`;
+}
+
+// First branch name not already taken. exists(name) → boolean (may be async). Appends -2, -3, …
+export async function nextFreeBranch(branch, exists) {
+  if (!(await exists(branch))) return branch;
+  for (let n = 2; ; n++) {
+    const candidate = `${branch}-${n}`;
+    if (!(await exists(candidate))) return candidate;
+  }
 }
 
 export { TYPES };

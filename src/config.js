@@ -65,6 +65,8 @@ export const config = {
   coderTimeoutMs: Number(process.env.CODER_TIMEOUT_MS || 1_800_000),
   // Separate from the coder: a non-terminating test fails on its own (shorter) clock.
   testTimeoutMs: Number(process.env.TEST_TIMEOUT_MS || 1_200_000),
+  // Max worker↔reviewer rounds before opening the PR with unresolved notes (anti-infinite-loop).
+  reviewMaxRounds: Number(process.env.REVIEW_MAX_ROUNDS || 4),
   // Headless Claude Code needs unattended permissions. Override via env if you sandbox differently.
   claudeExtraArgs: (process.env.CLAUDE_EXTRA_ARGS || '--dangerously-skip-permissions')
     .split(' ').filter(Boolean),

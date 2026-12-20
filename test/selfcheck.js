@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { adfToText } from '../src/jira.js';
 import { createLogger, clip } from '../src/logger.js';
-import { branchName, slugify } from '../src/branch.js';
+import { branchName, slugify, normalizeType, nextFreeBranch } from '../src/branch.js';
+import { parseReview } from '../src/workspace.js';
 
 // adfToText flattens an Atlassian doc to plain text (the ticket description Claude reads).
 const adf = {
@@ -52,6 +53,21 @@ assert.equal(slugify('  Hello, World!!  '), 'hello_world');
 assert.equal(slugify('a'.repeat(60)).length, 40);
 assert.equal(branchName('bogus', 'X-1', 'y'), 'chore/X-1_y'); // invalid type → chore
 assert.equal(branchName('feat', 'X-1', ''), 'feat/X-1');       // empty slug → no trailing _
+
+// normalizeType: known passes through, unknown → chore.
+assert.equal(normalizeType('Fix'), 'fix');
+assert.equal(normalizeType('wat'), 'chore');
+
+// nextFreeBranch: appends -2, -3 … until free (exists may be async).
+assert.equal(await nextFreeBranch('fix/X_a', () => false), 'fix/X_a');
+assert.equal(await nextFreeBranch('fix/X_a', n => n === 'fix/X_a'), 'fix/X_a-2');
+assert.equal(await nextFreeBranch('fix/X_a', async n => n === 'fix/X_a' || n === 'fix/X_a-2'), 'fix/X_a-3');
+
+// parseReview: LGTM or empty items → approved; any item → not approved.
+assert.deepEqual(parseReview({ verdict: 'LGTM' }), { approved: true, items: [] });
+assert.equal(parseReview({ items: [] }).approved, true);
+assert.equal(parseReview({ items: [{ level: 'error', message: 'x' }] }).approved, false);
+assert.equal(parseReview(null).approved, true); // no file/garbage → treated as empty
 
 // raven CLI guards: refuses non-read commands, and requires a database.
 import('node:child_process').then(async ({ spawnSync }) => {

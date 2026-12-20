@@ -5,12 +5,69 @@ import * as gitea from './gitea.js';
 import * as workspace from './workspace.js';
 import * as docker from './docker.js';
 import { code } from './coder.js';
-import { branchName } from './branch.js';
+import { branchName, normalizeType, nextFreeBranch } from './branch.js';
 import { notify } from './slack.js';
 import { createLogger } from './logger.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const { startRun, hasCompleted } = createLogger(config.logDbPath);
+
+// Run each changed repo's tests (every round). Failures are collected, not thrown — they feed the loop.
+async function runTests(changed, log) {
+  const results = [], failures = [];
+  for (const repo of changed) {
+    try {
+      log.log('test', 'running…', null, 'info', repo);
+      const r = await docker.test(repo);
+      if (r.skipped) { log.log('test', 'skipped (docs)', null, 'info', repo); results.push(`:page_facing_up: ${repo} (docs)`); }
+      else { log.log('test', 'passed', { testTail: r.out }, 'info', repo); results.push(`:white_check_mark: ${repo}`); }
+    } catch (err) {
+      log.error('test', err, repo);
+      results.push(`:x: ${repo}`);
+      failures.push({ repo, msg: err.message });
+    }
+  }
+  return { allPass: failures.length === 0, line: results.join(', '), failures };
+}
+
+const countLevels = items => {
+  const c = { info: 0, warning: 0, error: 0, fatal: 0 };
+  for (const i of items) if (c[i.level] != null) c[i.level]++;
+  return c;
+};
+
+// A second Claude reviews the uncommitted diff (read-only) and writes .bot-review.json.
+async function runReview(key, summary, description, changed, testResults, log, round) {
+  await workspace.clearReview(); // never read a prior round's verdict
+  const testCtx = testResults.allPass
+    ? 'All tests passed.'
+    : 'FAILING TESTS:\n' + testResults.failures.map(f => `- ${f.repo}: ${f.msg.slice(0, 500)}`).join('\n');
+  const prompt =
+    `You are REVIEWING the uncommitted changes for Jira ${key}: ${summary}\n\n${description}\n\n` +
+    `Changed projects: ${changed.join(', ')}.\n${testCtx}\n\n` +
+    `Inspect the current diff (\`git diff\` is fine — read only) and the code via the index. ` +
+    `Do NOT modify any files. Judge correctness, scope creep, missing/weak tests, and real bugs. ` +
+    `Write .bot-review.json at this folder's root: {"verdict":"LGTM"} if it is ready to merge, else ` +
+    `{"items":[{"level":"info|warning|error|fatal","message":"specific, actionable"}]}. List only real issues.`;
+  const out = await code(prompt);
+  const review = await workspace.readBotReview();
+  if (!review) {
+    log.warn('review', `round ${round}: reviewer produced no parseable output`, { outputTail: out });
+    return { approved: false, items: [{ level: 'error', message: 'reviewer produced no parseable .bot-review.json' }] };
+  }
+  log.log('review', `round ${round}: ${review.approved ? 'LGTM' : review.items.length + ' item(s)'}`,
+    { round, approved: review.approved, counts: countLevels(review.items), items: review.items.slice(0, 20) });
+  return review;
+}
+
+const revisePrompt = (items, failures) => {
+  const fb = items.map(i => `- [${i.level}] ${i.message}`).join('\n') || '(address the reviewer feedback)';
+  const tf = failures.length
+    ? '\n\nAlso fix these failing tests:\n' + failures.map(f => `- ${f.repo}: ${f.msg.slice(0, 500)}`).join('\n')
+    : '';
+  return `A reviewer returned feedback on your changes. Address ALL of it by editing the code (and tests). ` +
+    `Update .bot-pr.md if the description changed. Do not run git.\n\nReview items:\n${fb}${tf}`;
+};
 
 // Move a ticket to Ready (needs human input) and report. Used for needs-info + technical failures.
 async function toReady(key, summary, message, log, { phase = 'skip' } = {}) {
@@ -65,65 +122,87 @@ async function runIssue(issue, log) {
   }
   log.log('resolve', `${ready.length} project(s) ready; Claude will locate the target(s)`);
 
-  // Generate the Serena MCP config + workspace CLAUDE.md, then let Claude locate + make the change.
+  // Generate the Serena MCP config + workspace CLAUDE.md. Start each ticket with no stale handoffs.
+  await workspace.clearHandoffs();
   await workspace.writeContextFiles(key, summary, ready);
-  const prompt =
+  const initialPrompt =
     `Jira ${key}: ${summary}\n\n${description}\n\n` +
     `The ticket does not name a project. All projects are checked out as subfolders here — use the ` +
     `code-index to find where this belongs and edit the right files (across projects/sub-projects as ` +
     `needed). Every project you change must have a passing automated test for your change — create the ` +
-    `test setup if it has none (see CLAUDE.md "How your work is tested"). Do not run git. When done, ` +
-    `write .bot-meta.json with your outcome (done | blocked | needs-info). See CLAUDE.md.`;
-  const coderOut = await code(prompt);
-  log.log('code', 'claude code finished', { outputTail: coderOut });
+    `test setup if it has none (see CLAUDE.md "How your work is tested"). Do not run git. Write ` +
+    `.bot-meta.json (outcome done|blocked|needs-info) and, for done, .bot-pr.md (PR description). See CLAUDE.md.`;
 
-  const meta = await workspace.readBotMeta();
-  const outcome = meta?.outcome || 'done';
+  // Worker ↔ reviewer loop: code → test → review → revise, until LGTM (or rounds exhausted).
+  let changed = [], testResults = { allPass: false, line: '', failures: [] }, review = { items: [] };
+  let approved = false;
+  for (let round = 1; round <= config.reviewMaxRounds; round++) {
+    const out = await code(round === 1 ? initialPrompt : revisePrompt(review.items, testResults.failures));
+    log.log(round === 1 ? 'code' : 'revise', `round ${round} finished`, { outputTail: out });
 
-  // Claude judged it can't proceed → route the ticket and stop (no PRs).
-  if (outcome === 'blocked') {
-    const msg = meta.message || 'Blocked on another ticket.';
-    log.log('blocked', msg);
-    await jira.transition(key, config.statuses.blocked);
-    await jira.comment(key, msg);
-    await notify(`:no_entry: ${key} *${summary}* — BLOCKED: ${msg}`);
-    return;
-  }
-  if (outcome === 'needs-info') {
-    await toReady(key, summary, meta.message || 'Needs more specification.', log, { phase: 'needs-info' });
-    return;
-  }
-
-  // outcome === 'done' → which projects did Claude actually change?
-  const changed = await workspace.changedRepos(ready);
-  if (!changed.length) {
-    await toReady(key, summary, 'No changes produced — Claude could not confidently locate the target; needs clearer spec.', log);
-    return;
-  }
-  log.log('changed', changed.join(', '));
-
-  // All-or-nothing: every changed code repo must pass tests before any PR is opened.
-  const testResults = [];
-  for (const repo of changed) {
-    try {
-      log.log('test', 'running…', null, 'info', repo); // long/hung tests are now pinned to a named repo
-      const r = await docker.test(repo);
-      if (r.skipped) { log.log('test', 'skipped (docs)', null, 'info', repo); testResults.push(`:page_facing_up: ${repo} (docs)`); }
-      else { log.log('test', 'passed', { testTail: r.out }, 'info', repo); testResults.push(`:white_check_mark: ${repo}`); }
-    } catch (err) {
-      log.error('test', err, repo);
-      await toReady(key, summary, `Tests failed in ${repo}. ${err.message.slice(0, 300)}`, log, { phase: 'test' });
-      return; // no PRs opened
+    const meta = await workspace.readBotMeta();
+    const outcome = meta?.outcome || 'done';
+    if (outcome === 'blocked') {
+      const msg = meta.message || 'Blocked on another ticket.';
+      log.log('blocked', msg);
+      await jira.transition(key, config.statuses.blocked);
+      await jira.comment(key, msg);
+      await notify(`:no_entry: ${key} *${summary}* — BLOCKED: ${msg}`);
+      return;
     }
+    if (outcome === 'needs-info') {
+      await toReady(key, summary, meta.message || 'Needs more specification.', log, { phase: 'needs-info' });
+      return;
+    }
+
+    changed = await workspace.changedRepos(ready);
+    if (!changed.length) {
+      await toReady(key, summary, 'No changes produced — Claude could not confidently locate the target; needs clearer spec.', log);
+      return;
+    }
+    log.log('changed', `round ${round}: ${changed.join(', ')}`);
+
+    testResults = await runTests(changed, log);
+    review = await runReview(key, summary, description, changed, testResults, log, round);
+
+    approved = review.approved && testResults.allPass;
+    if (approved) break;
   }
 
-  // All green → one conventional branch across the changed repos; push + PR each. Ticket stays in WIP.
-  const branch = branchName(meta?.type, key, meta?.slug || summary);
+  // Exhausted the loop with tests still red → don't ship broken code.
+  if (!approved && !testResults.allPass) {
+    const failing = testResults.failures.map(f => f.repo).join(', ');
+    await toReady(key, summary,
+      `Review/tests did not converge in ${config.reviewMaxRounds} rounds (tests failing: ${failing}).`,
+      log, { phase: 'review' });
+    return;
+  }
+
+  // Approved, or exhausted with tests green → open the PR(s). Ticket stays in WIP.
+  const meta = await workspace.readBotMeta();
+  const type = normalizeType(meta?.type);
+  const title = `${key}: ${type}: ${summary}`;
+  let body = (await workspace.readBotPr()) || summary;
+  if (!approved && review.items.length) {
+    body += '\n\n## Unresolved reviewer notes\n' + review.items.map(i => `- **${i.level}**: ${i.message}`).join('\n');
+    log.warn('review', `opened with ${review.items.length} unresolved item(s) after ${config.reviewMaxRounds} rounds`);
+  }
+
+  // Claude's suggested branch may already exist (re-run / slug clash) — find a free name across repos.
+  const wanted = branchName(meta?.type, key, meta?.slug || summary);
+  const branch = await nextFreeBranch(wanted, async name => {
+    for (const repo of changed) {
+      if (await gitea.remoteBranchExists(join(config.projectsDir, repo), name)) return true;
+    }
+    return false;
+  });
+  if (branch !== wanted) log.warn('pr', `branch ${wanted} existed; using ${branch}`);
+
   const prs = [];
   for (const repo of changed) {
     const dir = join(config.projectsDir, repo);
-    await gitea.createBranchCommitPush(dir, branch, `${key} ${summary}`);
-    const pr = await gitea.createPR(repo, branch, bases[repo], `${key} ${summary}`, `Automated change for Jira ${key}.`);
+    await gitea.createBranchCommitPush(dir, branch, title);
+    const pr = await gitea.createPR(repo, branch, bases[repo], title, body);
     log.log('pr', `opened ${pr.url}`, { prUrl: pr.url, branch }, 'info', repo);
     prs.push({ repo, ...pr });
     await gitea.cleanupBranch(dir, bases[repo], branch);
@@ -138,7 +217,7 @@ async function runIssue(issue, log) {
   await jira.comment(key, `Branch \`${branch}\`\nPRs:\n${prs.map(p => `${p.repo}: ${p.url}`).join('\n')}`);
   log.log('done', `opened ${prs.length} PR(s) on ${branch}`, { branch, prUrls: prs.map(p => p.url) });
   await notify(
-    `:rocket: ${key} *${summary}*\nBranch: \`${branch}\`\nTests: ${testResults.join(', ')}\nPRs:\n` +
+    `:rocket: ${key} *${summary}*\nBranch: \`${branch}\`\nTests: ${testResults.line}\nPRs:\n` +
     prs.map(p => `• ${p.repo}: ${p.url}`).join('\n'),
   );
 }

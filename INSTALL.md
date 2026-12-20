@@ -274,7 +274,9 @@ Reference:
 | `RAVENDB_CERT_PASSWORD` | *(pfx password)* | |
 | `RAVENDB_DATABASE` | *(empty)* | optional fallback only; the model passes `--db <name>` per query (many databases) |
 | `POLL_INTERVAL_MS` | `30000` | how often to check Jira |
-| `CODER_TIMEOUT_MS` | `1800000` | max per coding/test step (30 min) |
+| `CODER_TIMEOUT_MS` | `1800000` | max per Claude (code/review) step (30 min) |
+| `TEST_TIMEOUT_MS` | `1200000` | max per Docker test run (20 min) |
+| `REVIEW_MAX_ROUNDS` | `4` | worker↔reviewer rounds before opening the PR with unresolved notes |
 | `LOG_DB_PATH` | `./data/coding-bot.db` | log database |
 | `LOG_WEB_HOST` | `127.0.0.1` | **keep localhost** unless you add auth |
 | `LOG_WEB_PORT` | `8787` | log viewer port |

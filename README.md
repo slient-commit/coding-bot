@@ -23,9 +23,11 @@ One long-running process. Each cycle:
 3. **The bot owns git**: **every** discovered repo → `fetch`, hard-reset to **`develop`** at origin, `clean` (keeping `.botci.json`). A repo that can't reset (no `develop`) is skipped with a Slack warning.
 4. Generate `.mcp.json` (Serena code-index over all of `projects/`) + workspace `CLAUDE.md`, then run `claude -p` **once**. Claude **locates** the right project(s)/sub-project(s), edits them, and writes its **outcome** to `.bot-meta.json`. The bot PRs whatever actually changed.
 5. Act on the outcome:
-   - **done** → test each changed repo in Docker (`docs` repos skip); if all pass, open one branch `<type>/<TICKET>_<slug>` off develop (Claude picks `type`), push + PR per repo into develop, cross-link. **Ticket stays in Work in Progress** (a human reviews the PR → Test Dev). A test failure or no-changes → **Ready**.
+   - **done** → **worker↔reviewer loop**: each round tests the changed repos (Docker) and a second Claude reviews the diff, returning `LGTM` or leveled items (`info`/`warning`/`error`/`fatal`). The worker addresses any items; repeat until **LGTM + tests pass** (or `REVIEW_MAX_ROUNDS`). Then open one branch `<type>/<TICKET>_<slug>` off develop, push + PR per repo into develop, cross-link. PR **title** `KEY: type: summary`, **body** written by Claude (`.bot-pr.md`, no signature). **Ticket stays in Work in Progress** (a human reviews → Test Dev). Rounds exhausted with tests green → PR opens with an *Unresolved reviewer notes* section; tests still red → **Ready**.
    - **blocked** (needs another dev's ticket) → move to **Blocked** + a brief comment.
    - **needs-info** (needs specs/answers) → move to **Ready** + a comment with the questions.
+
+   The whole loop is logged — `npm run logs -- --ticket KEY --phase review` shows each round's verdict/items (spot runaway loops). If Claude's branch name already exists (re-run/clash), the bot appends `-2`, `-3`… so the push never collides.
 6. **Slack fires on every event** (pickup + outcome), verbose, private to you. Jira comments stay minimal (the team sees them).
 
 The model only edits files and picks the outcome; it never runs git. The events log doubles as the

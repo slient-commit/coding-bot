@@ -30,6 +30,12 @@ export async function createBranchCommitPush(dir, branch, message) {
   await run('git', ['-C', dir, 'push', 'origin', branch]);
 }
 
+// Does this branch already exist on the remote? (Claude's suggested name may collide with a re-run.)
+export async function remoteBranchExists(dir, branch) {
+  const out = await run('git', ['-C', dir, 'ls-remote', '--heads', 'origin', branch]);
+  return out.trim().length > 0;
+}
+
 // Return the working copy to base and drop the local feature branch (avoid buildup).
 export async function cleanupBranch(dir, base, branch) {
   await run('git', ['-C', dir, 'checkout', base]);
