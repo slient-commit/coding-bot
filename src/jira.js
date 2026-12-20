@@ -19,10 +19,12 @@ async function jira(path, init = {}) {
 
 // Up to `max` issues matching the bot's JQL (oldest first). The caller filters out ones it has
 // already completed — success leaves the ticket in Work in Progress, so a single-fetch would stick.
+// Uses the current /search/jql endpoint (the old /search was removed, CHANGE-2046).
 export async function nextIssues(max = 50) {
-  const data = await jira(
-    `/rest/api/3/search?jql=${encodeURIComponent(jql)}&maxResults=${max}&fields=summary,description,labels`,
-  );
+  const data = await jira('/rest/api/3/search/jql', {
+    method: 'POST',
+    body: JSON.stringify({ jql, maxResults: max, fields: ['summary', 'description', 'labels'] }),
+  });
   return (data.issues || []).map(issue => ({
     key: issue.key,
     summary: issue.fields.summary,
