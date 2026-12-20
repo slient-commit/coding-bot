@@ -135,7 +135,10 @@ Slack warning) rather than blocking tickets. Add a new project later by cloning 
 1. Log in to Gitea **as the bot account**.
 2. **Settings → Applications → Generate New Token**.
 3. Scopes required: **`write:repository`** (clone/push + create PRs) and **`read:user`**.
-4. Copy the token. Note your Gitea base URL and the **owner/org** that holds the 7 repos.
+4. Copy the token. Note your Gitea base URL and the **owner/org that holds the repos** — this is
+   `GITEA_OWNER` and it's the org in the repo URL path (e.g. `oms` in
+   `https://gitea.../oms/nastro.git`), **not** the bot's personal username. The bot builds every URL as
+   `GITEA_BASE_URL/GITEA_OWNER/<repo>.git`, and the token must have access to that org.
 
 ### 5.3 Slack incoming webhook
 1. Create (or reuse) a Slack app: https://api.slack.com/apps → **Incoming Webhooks → Activate**.
@@ -260,7 +263,7 @@ Reference:
 | `JIRA_STATUS_READY` | `Ready` | transition target for needs-info / technical failures |
 | `GITEA_BASE_URL` | `https://gitea.your-org.com` | |
 | `GITEA_TOKEN` | *(from 5.2)* | |
-| `GITEA_OWNER` | `your-org` | org/user owning the repos |
+| `GITEA_OWNER` | `oms` | the **org** in the repo URL path (not your username); token must access it |
 | `GITEA_BASE_BRANCH` | `develop` | branch to base off and target PRs at |
 | `SLACK_WEBHOOK_URL` | *(from 5.3)* | |
 | `ANTHROPIC_API_KEY` | `sk-ant-…` | |
