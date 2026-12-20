@@ -85,9 +85,28 @@ export async function readBotMeta() {
   try { return JSON.parse(await readFile(p, 'utf8')); } catch { return null; }
 }
 
+// Soft-read each repo's .botci.json to tell Claude exactly how the bot will verify its work.
+async function describeTests(repos) {
+  const lines = [];
+  for (const repo of repos) {
+    const p = join(projectsDir, repo, '.botci.json');
+    if (!existsSync(p)) {
+      lines.push(`- \`${repo}\` → ⚠️ no \`.botci.json\`; a change here can't be verified and routes the ticket to Ready.`);
+      continue;
+    }
+    let cfg;
+    try { cfg = JSON.parse(await readFile(p, 'utf8')); } catch { cfg = {}; }
+    if (cfg.kind === 'docs') lines.push(`- \`${repo}\` → not tested (docs).`);
+    else if (cfg.image && cfg.test) lines.push(`- \`${repo}\` → the bot will run \`${cfg.test}\` in \`${cfg.image}\` after you finish.`);
+    else lines.push(`- \`${repo}\` → ⚠️ incomplete \`.botci.json\` (needs \`image\` + \`test\`); routes to Ready.`);
+  }
+  return lines.join('\n');
+}
+
 // Write the Serena code-index MCP config + a workspace CLAUDE.md the model reads automatically.
 export async function writeContextFiles(key, summary, repos) {
   const repoList = repos.length ? repos.join(', ') : '(none discovered)';
+  const testsSection = await describeTests(repos);
   const [command, ...args] = config.serenaCmd.split(' ');
   await writeFile(
     join(projectsDir, '.mcp.json'),
@@ -127,6 +146,17 @@ else untouched. If you can't confidently locate it, use \`needs-info\` below ins
   \`\`\`
   \`type\` ∈ feat|fix|chore|refactor|docs|test|perf|build|ci|style. For \`blocked\`/\`needs-info\`,
   don't change code — just write the file. Keep \`message\` short and specific.
+- Every project you change **must have a passing automated test for your change** — see below.
+
+## How your work is tested
+After you finish, the bot runs each changed project's test command in Docker:
+${testsSection}
+
+**You are responsible for making that command pass.** If your change isn't covered by a test — or the
+project has **no test setup at all** — create it: add the test script, a test runner, and a test for your
+change (following the project's language/conventions). If you add test dependencies, update the manifest
+**and its lockfile** so the install step (\`npm ci\`, \`dotnet restore\`, \`pip install\`) still succeeds.
+Run the command locally to confirm it passes before you finish. Don't leave a change untested.
 
 ## Tools & context
 - **Serena** code-index MCP is available — use it to find symbols, references, and cross-project

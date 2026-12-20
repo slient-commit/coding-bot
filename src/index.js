@@ -71,8 +71,9 @@ async function runIssue(issue, log) {
     `Jira ${key}: ${summary}\n\n${description}\n\n` +
     `The ticket does not name a project. All projects are checked out as subfolders here — use the ` +
     `code-index to find where this belongs and edit the right files (across projects/sub-projects as ` +
-    `needed). Do not run git. When done, write .bot-meta.json with your outcome ` +
-    `(done | blocked | needs-info). See CLAUDE.md.`;
+    `needed). Every project you change must have a passing automated test for your change — create the ` +
+    `test setup if it has none (see CLAUDE.md "How your work is tested"). Do not run git. When done, ` +
+    `write .bot-meta.json with your outcome (done | blocked | needs-info). See CLAUDE.md.`;
   const coderOut = await code(prompt);
   log.log('code', 'claude code finished', { outputTail: coderOut });
 
