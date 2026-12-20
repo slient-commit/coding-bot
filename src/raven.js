@@ -40,34 +40,41 @@ function ravenRequest(method, path, body) {
   });
 }
 
-function db() {
-  const name = config.ravendb?.database;
-  if (!name) throw new Error('No database set (RAVENDB_DATABASE, or pass --db is not supported — set the env)');
-  return encodeURIComponent(name);
+// Which database to hit: --db flag wins, else the optional RAVENDB_DATABASE default.
+function db(name) {
+  const chosen = name || config.ravendb?.database;
+  if (!chosen) throw new Error('no database: pass --db <name> (or set RAVENDB_DATABASE)');
+  return encodeURIComponent(chosen);
 }
 
-// --- read-only operations ---
+// --- read-only operations (each scoped to a database) ---
 const ops = {
   // get <docId>
-  get: id => ravenRequest('GET', `/databases/${db()}/docs?id=${encodeURIComponent(id)}`),
+  get: (id, dbName) => ravenRequest('GET', `/databases/${db(dbName)}/docs?id=${encodeURIComponent(id)}`),
   // query "<RQL>"  (POST is a read in RavenDB's query API)
-  query: rql => ravenRequest('POST', `/databases/${db()}/queries`, { Query: rql }),
+  query: (rql, dbName) => ravenRequest('POST', `/databases/${db(dbName)}/queries`, { Query: rql }),
   // collections — names + counts
-  collections: () => ravenRequest('GET', `/databases/${db()}/collections/stats`),
+  collections: (_arg, dbName) => ravenRequest('GET', `/databases/${db(dbName)}/collections/stats`),
 };
 
 async function main() {
-  const [cmd, arg] = process.argv.slice(2);
+  // Pull out --db <name> from anywhere; the rest is: <cmd> [arg]
+  const argv = process.argv.slice(2);
+  let dbName;
+  const i = argv.indexOf('--db');
+  if (i !== -1) { dbName = argv[i + 1]; argv.splice(i, 2); }
+  const [cmd, arg] = argv;
+
   if (!READ_COMMANDS.has(cmd)) {
     console.error(`refused: "${cmd || ''}" is not a read-only command. Allowed: ${[...READ_COMMANDS].join(', ')}`);
     process.exit(2);
   }
   if ((cmd === 'get' || cmd === 'query') && !arg) {
-    console.error(`usage: raven ${cmd} "<${cmd === 'get' ? 'docId' : 'RQL'}>"`);
+    console.error(`usage: raven ${cmd} "<${cmd === 'get' ? 'docId' : 'RQL'}>" --db <DatabaseName>`);
     process.exit(2);
   }
   try {
-    const out = await ops[cmd](arg);
+    const out = await ops[cmd](arg, dbName);
     // Pretty-print JSON when possible.
     try { console.log(JSON.stringify(JSON.parse(out), null, 2)); }
     catch { console.log(out); }

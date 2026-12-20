@@ -17,19 +17,18 @@ async function jira(path, init = {}) {
   return res.status === 204 ? null : res.json();
 }
 
-// Oldest issue matching the bot's JQL, or null if none are waiting.
-export async function nextIssue() {
+// Up to `max` issues matching the bot's JQL (oldest first). The caller filters out ones it has
+// already completed — success leaves the ticket in Work in Progress, so a single-fetch would stick.
+export async function nextIssues(max = 50) {
   const data = await jira(
-    `/rest/api/3/search?jql=${encodeURIComponent(jql)}&maxResults=1&fields=summary,description,labels`,
+    `/rest/api/3/search?jql=${encodeURIComponent(jql)}&maxResults=${max}&fields=summary,description,labels`,
   );
-  const issue = data.issues?.[0];
-  if (!issue) return null;
-  return {
+  return (data.issues || []).map(issue => ({
     key: issue.key,
     summary: issue.fields.summary,
     description: adfToText(issue.fields.description),
     repos: resolveRepos(issue.fields),
-  };
+  }));
 }
 
 // Which of the 7 repos a ticket touches: labels `repo-<name>` first, else a `repos: a, b` line.

@@ -42,6 +42,16 @@ const errs = db.prepare("SELECT repo FROM events WHERE level='error'").all();
 assert.deepEqual(errs.map(r => r.repo), ['web']);
 assert.equal(db.prepare('SELECT COUNT(*) c FROM events WHERE ref=?').get('DEV-2').c, 1);
 
+// hasCompleted: true only once a 'done' phase is logged for that ticket (dedupe for WIP tickets).
+const { startRun: startRun2, hasCompleted } = createLogger(':memory:');
+assert.equal(hasCompleted('T-1'), false);
+const r2 = startRun2({ source: 'jira', ref: 'T-1' });
+r2.log('pr', 'opened', null, 'info', 'api');
+assert.equal(hasCompleted('T-1'), false, 'pr alone is not completion');
+r2.log('done', 'opened 1 PR');
+assert.equal(hasCompleted('T-1'), true, 'done marks completion');
+assert.equal(hasCompleted('T-2'), false);
+
 // branch naming — the canonical example, plus sanitization and fallbacks.
 assert.equal(
   branchName('fix', 'OMNISSIUM-1532', 'Fixing login error message'),
@@ -52,11 +62,21 @@ assert.equal(slugify('a'.repeat(60)).length, 40);
 assert.equal(branchName('bogus', 'X-1', 'y'), 'chore/X-1_y'); // invalid type → chore
 assert.equal(branchName('feat', 'X-1', ''), 'feat/X-1');       // empty slug → no trailing _
 
-// raven CLI refuses anything outside the read-only allowlist (exit code 2).
+// raven CLI guards: refuses non-read commands, and requires a database.
 import('node:child_process').then(async ({ spawnSync }) => {
-  const r = spawnSync(process.execPath, ['src/raven.js', 'delete', 'users/1'],
-    { env: { ...process.env, SKIP_ENV_CHECK: '1' }, encoding: 'utf8' });
-  assert.equal(r.status, 2, 'raven must refuse non-read commands');
-  assert.match(r.stderr, /refused/);
+  const env = { ...process.env, SKIP_ENV_CHECK: '1' };
+  delete env.RAVENDB_URL; delete env.RAVENDB_DATABASE; // isolate from a real .env
+
+  const refused = spawnSync(process.execPath, ['src/raven.js', 'delete', 'users/1', '--db', 'X'],
+    { env, encoding: 'utf8' });
+  assert.equal(refused.status, 2, 'raven must refuse non-read commands');
+  assert.match(refused.stderr, /refused/);
+
+  // query with no --db and no RAVENDB_DATABASE → clear error, non-zero exit.
+  const noDb = spawnSync(process.execPath, ['src/raven.js', 'query', 'from Users'],
+    { env, encoding: 'utf8' });
+  assert.notEqual(noDb.status, 0, 'raven must require a database');
+  assert.match(noDb.stderr, /no database/);
+
   console.log('selfcheck ok');
 });

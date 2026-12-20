@@ -65,9 +65,10 @@ export const config = {
   // Headless Claude Code needs unattended permissions. Override via env if you sandbox differently.
   claudeExtraArgs: (process.env.CLAUDE_EXTRA_ARGS || '--dangerously-skip-permissions')
     .split(' ').filter(Boolean),
+  // Transition targets. Pickup is by JQL (Work in Progress); success stays in WIP, so no "done"
+  // transition. Test Dev is moved by a human after reviewing the PR.
   statuses: {
-    inProgress: process.env.JIRA_STATUS_IN_PROGRESS || 'In Progress',
-    inReview: process.env.JIRA_STATUS_IN_REVIEW || 'In Review',
-    needsAttention: process.env.JIRA_STATUS_NEEDS_ATTENTION || 'Needs Attention',
+    blocked: process.env.JIRA_STATUS_BLOCKED || 'Blocked',
+    ready: process.env.JIRA_STATUS_READY || 'Ready',
   },
 };

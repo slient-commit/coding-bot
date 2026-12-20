@@ -17,9 +17,11 @@ reports to Slack, and logs everything to a queryable SQLite DB + localhost web v
 | A Gitea account for the bot | clones repos, pushes, opens PRs | your Gitea admin |
 | A Slack incoming webhook | sends you updates | Slack admin |
 | An Anthropic API key | powers Claude Code | https://console.anthropic.com |
+| *(optional)* RavenDB client cert (`.pfx`) | lets Claude read real data (§5.5) | RavenDB admin |
 
 The bot drives Docker to run each repo's tests, so the server needs Docker and the bot's user must
-be in the `docker` group.
+be in the `docker` group. For the code-index it also uses `uv`/Serena + language servers (§2.5) —
+optional but recommended; the bot still runs without them.
 
 ---
 
@@ -157,29 +159,35 @@ Lets Claude inspect real data while fixing data-shaped bugs and writing migratio
 
 ## 6. Configure the Jira workflow
 
-The bot uses Jira statuses as its state machine. Your project's workflow must have these statuses,
-reachable as **transitions** from each other:
+The bot fits your existing workflow (**Ready, Work in Progress, Blocked, Test Dev**):
 
 ```
-Ready for Dev  --(bot picks up)-->  In Progress  --(PR opened)-->  In Review
-                       \---------------(on failure)-------------->  Needs Attention
+You assign a ticket to the bot and move it to  →  Work in Progress   (the bot picks it up)
+  ├─ Claude implements it   → opens PR(s), STAYS in Work in Progress  (you review PR → Test Dev)
+  ├─ Claude is blocked by another ticket        → Blocked  + brief comment
+  ├─ Claude needs specs/answers                 → Ready    + comment with questions
+  └─ Technical failure (tests fail, no .botci…) → Ready    + short comment
 ```
 
-- The names must match what you put in `.env` (`JIRA_STATUS_*`). Defaults: `In Progress`,
-  `In Review`, `Needs Attention`. Rename in `.env` if your workflow uses different labels.
+- The bot only **transitions** to **Blocked** and **Ready** — set these in `.env` as `JIRA_STATUS_BLOCKED`
+  / `JIRA_STATUS_READY` (defaults `Blocked` / `Ready`). It never moves tickets to Test Dev — a human does
+  that after reviewing the PR. Success **leaves the ticket in Work in Progress** and the bot remembers it
+  so it won't re-work it.
 - **Tell the bot which repos a ticket touches** — two supported ways:
   - **Labels** (preferred): add `repo-api`, `repo-web`, etc. to the issue (one per affected repo).
   - **Description line**: include `repos: api, web` anywhere in the description.
-- Assign tickets to the bot account and move them to **Ready for Dev** when they're ready to work.
+- Workflow: assign the ticket to the bot account, make sure the repos are specified, then move it to
+  **Work in Progress**. If it comes back to **Ready** with a question, update the description and move it
+  to Work in Progress again.
+
+The polling query (`JIRA_BOT_JQL`) defaults to:
+```
+assignee = currentUser() AND status = "Work in Progress" ORDER BY created ASC
+```
 
 **Branching:** the bot branches off **`develop`** and opens PRs back into it, naming the branch
 `<type>/<TICKET>_<slug>` (e.g. `fix/OMNISSIUM-1532_fixing_login_error_message`). Claude picks the
 `type`. If a repo uses a different base, set `"baseBranch"` in that repo's `.botci.json` (§7).
-
-The polling query is `JIRA_BOT_JQL` in `.env` — keep it narrow so the bot only grabs what you intend:
-```
-project = DEV AND status = "Ready for Dev" AND assignee = currentUser() ORDER BY created ASC
-```
 
 ---
 
@@ -214,7 +222,7 @@ Place them:
 ```bash
 sudo -u coding-bot nano /opt/projects/<repo>/.botci.json
 ```
-A changed **code** repo with no `.botci.json` sends the ticket to `Needs Attention` + a Slack warning.
+A changed **code** repo with no `.botci.json` sends the ticket to **Ready** + a Slack warning.
 
 Also recommended: commit a **`CLAUDE.md`** at each repo's root describing its structure (which project
 is the API, which are libraries, build order) — Claude Code loads it automatically. See
@@ -245,9 +253,8 @@ Reference:
 | `JIRA_EMAIL` | `bot@your-org.com` | bot account login |
 | `JIRA_TOKEN` | *(from 5.1)* | |
 | `JIRA_BOT_JQL` | *(see §6)* | keep it narrow |
-| `JIRA_STATUS_IN_PROGRESS` | `In Progress` | must match your workflow |
-| `JIRA_STATUS_IN_REVIEW` | `In Review` | |
-| `JIRA_STATUS_NEEDS_ATTENTION` | `Needs Attention` | |
+| `JIRA_STATUS_BLOCKED` | `Blocked` | transition target when blocked by another ticket |
+| `JIRA_STATUS_READY` | `Ready` | transition target for needs-info / technical failures |
 | `GITEA_BASE_URL` | `https://gitea.your-org.com` | |
 | `GITEA_TOKEN` | *(from 5.2)* | |
 | `GITEA_OWNER` | `your-org` | org/user owning the repos |
@@ -259,7 +266,7 @@ Reference:
 | `RAVENDB_URL` | *(optional)* | set to enable the read-only query tool (§5.5) |
 | `RAVENDB_CERT_PATH` | `/opt/coding-bot/secrets/raven.pfx` | PFX client cert |
 | `RAVENDB_CERT_PASSWORD` | *(pfx password)* | |
-| `RAVENDB_DATABASE` | `YourDbName` | default database for queries |
+| `RAVENDB_DATABASE` | *(empty)* | optional fallback only; the model passes `--db <name>` per query (many databases) |
 | `POLL_INTERVAL_MS` | `30000` | how often to check Jira |
 | `CODER_TIMEOUT_MS` | `1800000` | max per coding/test step (30 min) |
 | `LOG_DB_PATH` | `./data/coding-bot.db` | log database |
@@ -276,25 +283,27 @@ cd /opt/coding-bot
 # 9.1 Pure-function self-check (no secrets needed):
 sudo -u coding-bot npm test            # expect: "selfcheck ok"
 
-# 9.2 Dry run: create ONE test ticket in Jira (status "Ready for Dev",
-#     assigned to the bot, label repo-<one-test-repo>, a trivial task like
-#     "add a hello function and a test"). Then run the bot in the foreground:
+# 9.2 Dry run: create ONE test ticket in Jira, assigned to the bot, with a
+#     repo-<one-test-repo> label and a trivial task like "add a hello function
+#     and a test". Move it to "Work in Progress". Then run the bot foreground:
 sudo -u coding-bot npm start
 ```
 
 Watch the output. You should see, in order:
 `picked DEV-xxx → resolve → clone (reset to develop) → code → test → pr → done`, a PR appear in Gitea
-on a branch like `fix/DEV-xxx_<slug>` into `develop`, the Jira issue move to **In Review** with the
-PR link, and a Slack message. Press `Ctrl+C` to stop.
+on a branch like `fix/DEV-xxx_<slug>` into `develop`, a Slack message, and the ticket **stays in Work in
+Progress** (you review the PR, then move it to Test Dev). Press `Ctrl+C` to stop.
 
-If it goes to **Needs Attention** instead, read the Slack message and the logs (§11) — common causes
-are a missing `.botci.json`, a missing `develop` branch, a failing test, or a Jira status name mismatch.
+If it goes to **Ready** or **Blocked** instead, read the Slack message and Jira comment (§11) — the bot
+moves a ticket to **Ready** when it needs specs / hits a technical issue (missing `.botci.json`, missing
+`develop` branch, failing test) and to **Blocked** when Claude judges it depends on another ticket.
 
-**Optional — verify RavenDB read access** (if you set it up in §5.5):
+**Optional — verify RavenDB read access** (if you set it up in §5.5). Pass `--db <name>` — there are
+many databases:
 ```bash
-sudo -u coding-bot npm run raven -- collections                 # lists collections + counts
-sudo -u coding-bot npm run raven -- query "from Users limit 3"  # a read query
-sudo -u coding-bot npm run raven -- delete users/1              # must be REFUSED (read-only)
+sudo -u coding-bot npm run raven -- collections --db YourDb                 # collections + counts
+sudo -u coding-bot npm run raven -- query "from Users limit 3" --db YourDb  # a read query
+sudo -u coding-bot npm run raven -- delete users/1 --db YourDb             # must be REFUSED (read-only)
 ```
 
 ---
@@ -349,10 +358,11 @@ ssh -L 8787:localhost:8787 coding-bot-server
 |---|---|
 | `Missing required env vars: …` on start | A value is blank in `.env`. Fill it. |
 | Startup exits immediately | Node < 20.6 (`node --version`), or `.env` unreadable (`chmod 600`, owned by `coding-bot`). |
-| Ticket → `Needs Attention`, "no repos declared" | Add a `repo-<name>` label or a `repos:` line to the issue. |
-| Ticket → `Needs Attention`, "has no .botci.json" | Add a local `.botci.json` in `projects/<repo>/` (§7). |
-| Ticket → `Needs Attention`, clone/checkout of `develop` fails | The repo has no `develop` branch — create it, or set `"baseBranch"` in its `.botci.json`. |
-| `No transition to "In Review"…` | Jira status name in `.env` doesn't match your workflow, or the transition isn't allowed from the current status. |
+| Ticket → `Ready`, "No repos declared" | Add a `repo-<name>` label or a `repos:` line to the issue. |
+| Ticket → `Ready`, "has no .botci.json" | Add a local `.botci.json` in `projects/<repo>/` (§7). |
+| Ticket → `Ready`, clone/checkout of `develop` fails | The repo has no `develop` branch — create it, or set `"baseBranch"` in its `.botci.json`. |
+| Bot keeps re-picking a finished ticket | It should skip tickets with a logged `done`; if the log DB was wiped, move the ticket to Test Dev. |
+| `No transition to "Blocked"/"Ready"…` | The status name in `.env` doesn't match your workflow, or that transition isn't allowed from Work in Progress. |
 | Tests always fail | Run the repo's `.botci.json` `test` command manually inside its image: `docker run --rm -v $PWD:/app -w /app <image> sh -c "<test>"`. |
 | `permission denied` on Docker | `coding-bot` not in `docker` group, or `docker.service` down (§3). |
 | `claude: command not found` | Install the CLI globally so it's on the service `PATH` (§2.4). |

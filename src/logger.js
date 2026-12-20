@@ -68,7 +68,11 @@ export function createLogger(dbPath) {
     };
   }
 
-  return { db, startRun };
+  // Has this ticket already been completed? (success logs a 'done' phase and leaves it in WIP).
+  const completedStmt = db.prepare("SELECT 1 FROM events WHERE ref = ? AND phase = 'done' LIMIT 1");
+  const hasCompleted = ref => completedStmt.get(ref) !== undefined;
+
+  return { db, startRun, hasCompleted };
 }
 
 export { clip };

@@ -18,15 +18,18 @@ projects/              # PROJECTS_DIR (default ../projects) = Claude's cwd + cod
 
 ## How it works
 One long-running process. Each cycle:
-1. Poll Jira for the oldest issue matching `JIRA_BOT_JQL`.
+1. Poll Jira for tickets in **Work in Progress** assigned to the bot (`JIRA_BOT_JQL`); pick the first it hasn't already completed.
 2. Resolve which repos it touches (labels `repo-<name>`, or a `repos: a, b` line).
 3. **The bot owns git**: for each affected repo → `fetch`, hard-reset to **`develop`** at origin, `clean` (keeping `.botci.json`). Clones on first use.
-4. Generate `.mcp.json` (Serena code-index) + workspace `CLAUDE.md`, then run `claude -p` **once** over `projects/` — a change can span several repos coherently, with cross-project code intelligence.
-5. Test **each changed repo** in Docker via its own `.botci.json` (`docs` repos skip tests).
-6. If **all** pass: create one branch `<type>/<TICKET>_<slug>` off develop (Claude picks `type`), push + open a PR per repo (into develop), cross-link siblings.
-7. Move Jira to `In Review`, post links to Slack. On any failure → `Needs Attention` + Slack, **no PRs**.
+4. Generate `.mcp.json` (Serena code-index) + workspace `CLAUDE.md`, then run `claude -p` **once** over `projects/`. Claude works and writes its **outcome** to `.bot-meta.json`.
+5. Act on the outcome:
+   - **done** → test each changed repo in Docker (`docs` repos skip); if all pass, open one branch `<type>/<TICKET>_<slug>` off develop (Claude picks `type`), push + PR per repo into develop, cross-link. **Ticket stays in Work in Progress** (a human reviews the PR → Test Dev). A test failure or no-changes → **Ready**.
+   - **blocked** (needs another dev's ticket) → move to **Blocked** + a brief comment.
+   - **needs-info** (needs specs/answers) → move to **Ready** + a comment with the questions.
+6. **Slack fires on every event** (pickup + outcome), verbose, private to you. Jira comments stay minimal (the team sees them).
 
-Jira status *is* the state store — no database. The model only edits files; it never runs git.
+The model only edits files and picks the outcome; it never runs git. The events log doubles as the
+"already done" record so finished-but-still-WIP tickets aren't re-worked.
 
 ## Per-repo setup (`.botci.json`, local-only)
 Place a `.botci.json` at each project's root in `projects/` — **keep it out of git** (the bot adds it to
@@ -36,7 +39,7 @@ Place a `.botci.json` at each project's root in `projects/` — **keep it out of
 ```
 - Docs-only project: `{ "kind": "docs" }` — never tested, always available as context.
 - Per-repo base override: add `"baseBranch": "main"` if a repo doesn't use `develop`.
-- A changed code repo with no `.botci.json` → `Needs Attention` (the bot never guesses the stack).
+- A changed code repo with no `.botci.json` → ticket moved to **Ready** (the bot never guesses the stack).
 
 Commit a `CLAUDE.md` at each repo root describing its structure (esp. .NET solutions, Python
 package/API layout) — Claude Code loads it automatically. See [examples/repo-CLAUDE.md](examples/repo-CLAUDE.md).

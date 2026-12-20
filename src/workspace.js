@@ -17,7 +17,7 @@ async function excludeBotCI(dir) {
 }
 
 // Bring a persistent working copy to a clean <base> at origin's latest, preserving .botci.json.
-// Clones on first use. Missing base branch throws → caller sends the ticket to Needs Attention.
+// Clones on first use. Missing base branch throws → caller moves the ticket to Ready.
 export async function ensureAndReset(repo, base) {
   const dir = join(projectsDir, repo);
   if (!existsSync(join(dir, '.git'))) {
@@ -80,10 +80,13 @@ export async function writeContextFiles(key, summary, repos) {
     JSON.stringify({ mcpServers: { serena: { command, args: [...args, '--project', projectsDir] } } }, null, 2),
   );
 
+  const ravenJs = join(config.botRoot, 'src', 'raven.js');
   const ravenLine = config.ravendb
     ? `- **RavenDB (read-only)**: inspect real data with ` +
-      `\`node ${join(config.botRoot, 'src', 'raven.js')} query "from Users limit 5"\` ` +
-      `(also \`get <docId>\`, \`collections\`). Read-only — use it to understand data-shaped bugs and migrations.`
+      `\`node ${ravenJs} query "from Users limit 5" --db <DatabaseName>\` ` +
+      `(also \`get <docId> --db <DatabaseName>\`, \`collections --db <DatabaseName>\`). ` +
+      `There are multiple databases, each for a different purpose — pass \`--db\` for the one this ticket concerns. ` +
+      `Read-only — use it to understand data-shaped bugs and migrations.`
     : '';
 
   const md = `# Ticket ${key}
@@ -94,11 +97,17 @@ export async function writeContextFiles(key, summary, repos) {
 
 ## Rules
 - Do **not** run git, commit, push, or switch branches — the bot handles all git.
-- When done, write \`.bot-meta.json\` at this folder's root:
+- **Always** end by writing \`.bot-meta.json\` at this folder's root with your outcome — one of:
   \`\`\`json
-  { "type": "fix", "slug": "short_snake_case_summary" }
+  // you implemented the change:
+  { "outcome": "done", "type": "fix", "slug": "short_snake_case_summary" }
+  // blocked by work in another ticket (name it + the dev if you can infer them):
+  { "outcome": "blocked", "message": "Needs OMNISSIUM-1600 (auth refactor, @dev) merged first." }
+  // you need answers/specs before you can implement it:
+  { "outcome": "needs-info", "message": "Which roles see the admin panel? Expected error copy?" }
   \`\`\`
-  \`type\` ∈ feat|fix|chore|refactor|docs|test|perf|build|ci|style.
+  \`type\` ∈ feat|fix|chore|refactor|docs|test|perf|build|ci|style. For \`blocked\`/\`needs-info\`,
+  don't change code — just write the file. Keep \`message\` short and specific.
 
 ## Tools & context
 - **Serena** code-index MCP is available — use it to find symbols, references, and cross-project
