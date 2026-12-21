@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { adfToText } from '../src/jira.js';
+import { adfToText, ticketKeys } from '../src/jira.js';
 import { createLogger, clip } from '../src/logger.js';
 import { branchName, slugify, normalizeType, nextFreeBranch, branchMatchesKey } from '../src/branch.js';
 import { parseReview } from '../src/workspace.js';
@@ -15,6 +15,14 @@ const adf = {
 assert.equal(adfToText(adf), 'Fix the login error.\nAffects the admin page.\n');
 assert.equal(adfToText(null), '');
 assert.equal(adfToText('plain'), 'plain');
+
+// ticketKeys: extract PROJECT-123 keys from prose, de-duped, order-preserving; ignore non-keys.
+assert.deepEqual(
+  ticketKeys('Dépendances: OMNISSIUM-1768; OMNISSIUM-1779 and OMNISSIUM-1768 again. see AI-12'),
+  ['OMNISSIUM-1768', 'OMNISSIUM-1779', 'AI-12'],
+);
+assert.deepEqual(ticketKeys('no keys here, lower-1 or FOO bar'), []);
+assert.deepEqual(ticketKeys(''), []);
 
 // clip truncates long strings, keeps the tail, leaves short ones alone.
 assert.equal(JSON.parse(clip({ s: 'x'.repeat(5000) })).s.length, 2048);

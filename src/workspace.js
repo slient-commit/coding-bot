@@ -140,8 +140,22 @@ async function describeTests(repos) {
   return lines.join('\n');
 }
 
+// Build the ticket-context sections (full description, discussion, related tickets) for CLAUDE.md.
+function contextSections({ description, comments = [], related = [] }) {
+  let s = '';
+  if (description) s += `\n## Ticket\n${description}\n`;
+  if (comments.length) {
+    s += `\n## Discussion (comments)\n` + comments.map(c => `- **${c.author}:** ${c.body}`).join('\n') + '\n';
+  }
+  if (related.length) {
+    s += `\n## Related tickets (parent & dependencies — read these for scope)\n` +
+      related.map(r => `### ${r.relation}: ${r.key} — ${r.summary}\n${r.description || '(no description)'}`).join('\n\n') + '\n';
+  }
+  return s;
+}
+
 // Write the Serena code-index MCP config + a workspace CLAUDE.md the model reads automatically.
-export async function writeContextFiles(key, summary, repos) {
+export async function writeContextFiles(key, summary, repos, ctx = {}) {
   const repoList = repos.length ? repos.join(', ') : '(none discovered)';
   const testsSection = await describeTests(repos);
   const [command, ...args] = config.serenaCmd.split(' ');
@@ -169,7 +183,7 @@ The ticket does **not** say which project to change. Figure it out: use the code
 this feature/bug lives, then edit the right files — possibly across several projects and their
 sub-projects (.NET \`.csproj\`, Python packages). Edit **only** what the ticket needs; leave everything
 else untouched. If you can't confidently locate it, use \`needs-info\` below instead of guessing.
-
+${contextSections(ctx)}
 ## Rules
 - Do **not** run git, commit, push, or switch branches — the bot handles all git.
 - **Always** end by writing \`.bot-meta.json\` at this folder's root with your outcome — one of:

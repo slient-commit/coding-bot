@@ -50,6 +50,62 @@ export async function comments(key) {
   }));
 }
 
+export async function getIssue(key, fields) {
+  return jira(`/rest/api/3/issue/${encodeURIComponent(key)}?fields=${fields}`);
+}
+
+// Extract Jira issue keys (PROJECT-123) from free text, de-duped, order-preserving.
+export function ticketKeys(text) {
+  const out = [];
+  for (const m of String(text || '').matchAll(/\b[A-Z][A-Z0-9]+-\d+\b/g)) {
+    if (!out.includes(m[0])) out.push(m[0]);
+  }
+  return out;
+}
+
+const RELATED_MAX = 15;
+const RELATED_DESC_CHARS = 1500;
+
+// Parent chain + linked (dependency) tickets + keys mentioned in the text — each with summary +
+// (truncated) description, so a brief ticket still gives Claude the surrounding scope.
+export async function relatedContext(key, { descriptionText = '', commentsText = '' } = {}) {
+  const seen = new Set([key]);
+  const out = [];
+  const add = async (relation, k) => {
+    if (seen.has(k) || out.length >= RELATED_MAX) return null;
+    seen.add(k);
+    try {
+      const iss = await getIssue(k, 'summary,description,parent');
+      out.push({
+        relation, key: k,
+        summary: iss.fields.summary || '',
+        description: adfToText(iss.fields.description).slice(0, RELATED_DESC_CHARS),
+      });
+      return iss;
+    } catch { return null; }
+  };
+
+  // Walk the parent chain (subtask → story → epic), up to 3 hops.
+  const root = await getIssue(key, 'parent,issuelinks').catch(() => null);
+  let parent = root?.fields?.parent?.key;
+  for (let hop = 0; hop < 3 && parent; hop++) {
+    const iss = await add('Parent', parent);
+    parent = iss?.fields?.parent?.key;
+  }
+
+  // Issue links (blocks / is blocked by / depends on / relates to…).
+  for (const link of root?.fields?.issuelinks || []) {
+    const other = link.outwardIssue || link.inwardIssue;
+    const relation = link.outwardIssue ? link.type?.outward : link.type?.inward;
+    if (other?.key) await add(relation || 'Linked', other.key);
+  }
+
+  // Keys mentioned as text in the description or comments.
+  for (const k of ticketKeys(`${descriptionText}\n${commentsText}`)) await add('Mentioned', k);
+
+  return out;
+}
+
 // Flatten Atlassian Document Format (or a plain string) to text — we only need its words.
 export function adfToText(node) {
   if (!node) return '';

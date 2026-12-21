@@ -45,7 +45,8 @@ async function runReview(key, summary, description, changed, testResults, log, r
     ? 'All tests passed.'
     : 'FAILING TESTS:\n' + testResults.failures.map(f => `- ${f.repo}: ${f.msg.slice(0, 500)}`).join('\n');
   const prompt =
-    `You are REVIEWING the uncommitted changes for Jira ${key}: ${summary}\n\n${description}\n\n` +
+    `You are REVIEWING the uncommitted changes for Jira ${key}: ${summary}. ` +
+    `Read CLAUDE.md for the full ticket, discussion, and related (parent/dependency) tickets.\n\n` +
     `Changed projects: ${changed.join(', ')}.\n${testCtx}\n\n` +
     `Inspect the current diff (\`git diff\` is fine — read only) and the code via the index. ` +
     `Do NOT modify any files. Judge correctness, scope creep, missing/weak tests, and real bugs. ` +
@@ -128,22 +129,23 @@ async function runIssue(issue, log) {
   }
   log.log('resolve', `${ready.length} project(s) ready; Claude will locate the target(s)`);
 
-  // Generate the Serena MCP config + workspace CLAUDE.md. Start each ticket with no stale handoffs.
+  // Gather context: discussion (QA feedback) + parent/dependency tickets (so a brief ticket still has scope).
   await workspace.clearHandoffs();
-  await workspace.writeContextFiles(key, summary, ready);
-
-  // Ticket discussion (QA feedback on a returned ticket, clarifications…) → context for the worker.
   const discussion = await jira.comments(key).catch(() => []);
-  const commentsBlock = discussion.length
-    ? `\n\nTicket discussion / QA feedback (address what applies):\n` +
-      discussion.map(c => `- ${c.author}: ${c.body}`).join('\n')
-    : '';
-  const reworking =
-    `\n\nIf this ticket already has an open PR, treat this as a REWORK: reproduce the COMPLETE change ` +
-    `(from the develop baseline) incorporating the feedback above — do not assume prior work exists.`;
+  const related = await jira.relatedContext(key, {
+    descriptionText: description,
+    commentsText: discussion.map(c => c.body).join('\n'),
+  }).catch(() => []);
+  log.step('resolve', `related: ${related.length} ticket(s)`);
+
+  // All of it goes into CLAUDE.md so every worker/reviewer/revise round reads the same full context.
+  await workspace.writeContextFiles(key, summary, ready, { description, comments: discussion, related });
 
   const initialPrompt =
-    `Jira ${key}: ${summary}\n\n${description}${commentsBlock}${reworking}\n\n` +
+    `Jira ${key}: ${summary}. **Read CLAUDE.md** for the full ticket description, the discussion, and the ` +
+    `related (parent/dependency) tickets — use them for scope; don't guess beyond what they say.\n\n` +
+    `If this ticket already has an open PR, treat this as a REWORK: reproduce the COMPLETE change (from ` +
+    `the develop baseline) incorporating the discussion — do not assume prior work exists.\n\n` +
     `The ticket does not name a project. All projects are checked out as subfolders here — use the ` +
     `code-index to find where this belongs and edit the right files (across projects/sub-projects as ` +
     `needed). Every project you change must have a passing automated test for your change — create the ` +
