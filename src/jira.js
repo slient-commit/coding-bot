@@ -23,12 +23,30 @@ async function jira(path, init = {}) {
 export async function nextIssues(max = 50) {
   const data = await jira('/rest/api/3/search/jql', {
     method: 'POST',
-    body: JSON.stringify({ jql, maxResults: max, fields: ['summary', 'description'] }),
+    body: JSON.stringify({ jql, maxResults: max, fields: ['summary', 'description', 'labels'] }),
   });
   return (data.issues || []).map(issue => ({
     key: issue.key,
     summary: issue.fields.summary,
     description: adfToText(issue.fields.description),
+    labels: issue.fields.labels || [],
+  }));
+}
+
+export async function addLabel(key, label) {
+  await jira(`/rest/api/3/issue/${key}`, {
+    method: 'PUT',
+    body: JSON.stringify({ update: { labels: [{ add: label }] } }),
+  });
+}
+
+// Ticket discussion (QA feedback etc.), oldest first.
+export async function comments(key) {
+  const data = await jira(`/rest/api/3/issue/${key}/comment`);
+  return (data.comments || []).map(c => ({
+    author: c.author?.displayName || 'unknown',
+    created: c.created,
+    body: adfToText(c.body),
   }));
 }
 

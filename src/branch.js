@@ -34,4 +34,11 @@ export async function nextFreeBranch(branch, exists) {
   }
 }
 
+// Does a branch ref belong to this ticket? KEY must sit on a boundary so OMNISSIUM-167 ≠ -1672.
+// Matches fix/KEY_slug, chore/KEY, feat/KEY_slug-2, etc.
+export function branchMatchesKey(ref, key) {
+  const k = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); // escape regex metachars
+  return new RegExp(`(^|/)${k}(_|-|$)`).test(ref);
+}
+
 export { TYPES };

@@ -1,5 +1,6 @@
 import { config } from './config.js';
 import { run } from './exec.js';
+import { branchMatchesKey } from './branch.js';
 
 const { baseUrl, token, owner } = config.gitea;
 
@@ -21,13 +22,25 @@ export async function setAuthRemote(dir, repo) {
   await run('git', ['-C', dir, 'remote', 'set-url', 'origin', cloneUrl(repo)]);
 }
 
-// Create the conventional branch off the current (base) HEAD, commit, push.
-export async function createBranchCommitPush(dir, branch, message) {
-  await run('git', ['-C', dir, 'checkout', '-b', branch]);
+async function commit(dir, message) {
   await run('git', ['-C', dir, 'add', '-A']);
   await run('git', ['-C', dir, '-c', 'user.name=coding-bot', '-c', 'user.email=bot@local',
     'commit', '-m', message]);
+}
+
+// New branch off the current (develop) HEAD, commit, push.
+export async function createBranchCommitPush(dir, branch, message) {
+  await run('git', ['-C', dir, 'checkout', '-b', branch]);
+  await commit(dir, message);
   await run('git', ['-C', dir, 'push', 'origin', branch]);
+}
+
+// Reuse an existing PR's branch: point it at the new work and force-update (lease-guarded).
+export async function forcePush(dir, branch, message) {
+  await run('git', ['-C', dir, 'checkout', '-B', branch]); // move branch to current (develop+changes) HEAD
+  await commit(dir, message);
+  await run('git', ['-C', dir, 'fetch', 'origin', branch]).catch(() => {}); // refresh the lease
+  await run('git', ['-C', dir, 'push', '--force-with-lease', 'origin', branch]);
 }
 
 // Does this branch already exist on the remote? (Claude's suggested name may collide with a re-run.)
@@ -42,21 +55,32 @@ export async function cleanupBranch(dir, base, branch) {
   await run('git', ['-C', dir, 'branch', '-D', branch]).catch(() => {});
 }
 
-async function giteaApi(path, body) {
+async function giteaApi(method, path, body) {
   const res = await fetch(`${baseUrl}/api/v1${path}`, {
-    method: 'POST',
+    method,
     headers: { Authorization: `token ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`Gitea POST ${path} → ${res.status} ${await res.text()}`);
-  return res.json();
+  if (!res.ok) throw new Error(`Gitea ${method} ${path} → ${res.status} ${await res.text()}`);
+  return res.status === 204 ? null : res.json();
 }
 
 export async function createPR(repo, branch, base, title, body) {
-  const pr = await giteaApi(`/repos/${owner}/${repo}/pulls`, { head: branch, base, title, body });
+  const pr = await giteaApi('POST', `/repos/${owner}/${repo}/pulls`, { head: branch, base, title, body });
   return { url: pr.html_url, number: pr.number };
 }
 
 export async function commentOnPR(repo, number, body) {
-  await giteaApi(`/repos/${owner}/${repo}/issues/${number}/comments`, { body });
+  await giteaApi('POST', `/repos/${owner}/${repo}/issues/${number}/comments`, { body });
+}
+
+export async function updatePR(repo, number, body) {
+  await giteaApi('PATCH', `/repos/${owner}/${repo}/pulls/${number}`, { body });
+}
+
+// Open PR for this ticket in a repo (matched by the branch name), or null.
+export async function listOpenPrForKey(repo, key) {
+  const prs = await giteaApi('GET', `/repos/${owner}/${repo}/pulls?state=open&limit=50`);
+  const pr = (prs || []).find(p => branchMatchesKey(p.head?.ref || '', key));
+  return pr ? { branch: pr.head.ref, number: pr.number, url: pr.html_url } : null;
 }

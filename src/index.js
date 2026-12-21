@@ -10,7 +10,7 @@ import { notify } from './slack.js';
 import { createLogger } from './logger.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const { startRun, hasCompleted } = createLogger(config.logDbPath);
+const { startRun } = createLogger(config.logDbPath);
 
 // Run each changed repo's tests (every round). Failures are collected, not thrown — they feed the loop.
 async function runTests(changed, log) {
@@ -101,6 +101,7 @@ async function runIssue(issue, log) {
 
   // Reset every project to a clean base (develop). Resilient: a repo that can't reset (no develop,
   // fetch error) is skipped with a warning, never blocking the ticket. `ready` = the usable set.
+  // Open-PR reuse is decided later, at push time, only for the repos Claude actually changes.
   const bases = {};
   const ready = [];
   const failed = [];
@@ -125,8 +126,19 @@ async function runIssue(issue, log) {
   // Generate the Serena MCP config + workspace CLAUDE.md. Start each ticket with no stale handoffs.
   await workspace.clearHandoffs();
   await workspace.writeContextFiles(key, summary, ready);
+
+  // Ticket discussion (QA feedback on a returned ticket, clarifications…) → context for the worker.
+  const discussion = await jira.comments(key).catch(() => []);
+  const commentsBlock = discussion.length
+    ? `\n\nTicket discussion / QA feedback (address what applies):\n` +
+      discussion.map(c => `- ${c.author}: ${c.body}`).join('\n')
+    : '';
+  const reworking =
+    `\n\nIf this ticket already has an open PR, treat this as a REWORK: reproduce the COMPLETE change ` +
+    `(from the develop baseline) incorporating the feedback above — do not assume prior work exists.`;
+
   const initialPrompt =
-    `Jira ${key}: ${summary}\n\n${description}\n\n` +
+    `Jira ${key}: ${summary}\n\n${description}${commentsBlock}${reworking}\n\n` +
     `The ticket does not name a project. All projects are checked out as subfolders here — use the ` +
     `code-index to find where this belongs and edit the right files (across projects/sub-projects as ` +
     `needed). Every project you change must have a passing automated test for your change — create the ` +
@@ -188,23 +200,40 @@ async function runIssue(issue, log) {
     log.warn('review', `opened with ${review.items.length} unresolved item(s) after ${config.reviewMaxRounds} rounds`);
   }
 
-  // Claude's suggested branch may already exist (re-run / slug clash) — find a free name across repos.
-  const wanted = branchName(meta?.type, key, meta?.slug || summary);
-  const branch = await nextFreeBranch(wanted, async name => {
-    for (const repo of changed) {
-      if (await gitea.remoteBranchExists(join(config.projectsDir, repo), name)) return true;
-    }
-    return false;
-  });
-  if (branch !== wanted) log.warn('pr', `branch ${wanted} existed; using ${branch}`);
+  // Reuse an open PR per changed repo (rework), else a fresh branch. Only the repos Claude touched.
+  const existing = {}; // repo -> { branch, number, url }
+  for (const repo of changed) {
+    const pr = await gitea.listOpenPrForKey(repo, key).catch(() => null);
+    if (pr) existing[repo] = pr;
+  }
+  // One branch name for the ticket: the open PR's if any, else a collision-free new one.
+  const reusedBranch = Object.values(existing)[0]?.branch;
+  let branch = reusedBranch;
+  if (!branch) {
+    const wanted = branchName(meta?.type, key, meta?.slug || summary);
+    branch = await nextFreeBranch(wanted, async name => {
+      for (const repo of changed) {
+        if (await gitea.remoteBranchExists(join(config.projectsDir, repo), name)) return true;
+      }
+      return false;
+    });
+    if (branch !== wanted) log.warn('pr', `branch ${wanted} existed; using ${branch}`);
+  }
 
   const prs = [];
   for (const repo of changed) {
     const dir = join(config.projectsDir, repo);
-    await gitea.createBranchCommitPush(dir, branch, title);
-    const pr = await gitea.createPR(repo, branch, bases[repo], title, body);
-    log.log('pr', `opened ${pr.url}`, { prUrl: pr.url, branch }, 'info', repo);
-    prs.push({ repo, ...pr });
+    if (existing[repo]) {
+      await gitea.forcePush(dir, branch, title);          // update the existing PR's branch
+      await gitea.updatePR(repo, existing[repo].number, body);
+      log.log('pr', `updated ${existing[repo].url}`, { prUrl: existing[repo].url, branch }, 'info', repo);
+      prs.push({ repo, url: existing[repo].url, number: existing[repo].number });
+    } else {
+      await gitea.createBranchCommitPush(dir, branch, title);
+      const pr = await gitea.createPR(repo, branch, bases[repo], title, body);
+      log.log('pr', `opened ${pr.url}`, { prUrl: pr.url, branch }, 'info', repo);
+      prs.push({ repo, ...pr });
+    }
     await gitea.cleanupBranch(dir, bases[repo], branch);
   }
 
@@ -213,6 +242,8 @@ async function runIssue(issue, log) {
     for (const p of prs) await gitea.commentOnPR(p.repo, p.number, `Part of Jira ${key}. Related PRs:\n${links}`);
   }
 
+  // Mark as handled so polling skips it until a human removes the label to request a rework.
+  await jira.addLabel(key, config.inPrLabel);
   // Minimal Jira comment (team-visible); stay in Work in Progress for human review → Test Dev.
   await jira.comment(key, `Branch \`${branch}\`\nPRs:\n${prs.map(p => `${p.repo}: ${p.url}`).join('\n')}`);
   log.log('done', `opened ${prs.length} PR(s) on ${branch}`, { branch, prUrls: prs.map(p => p.url) });
@@ -227,8 +258,8 @@ async function main() {
   for (;;) {
     try {
       const issues = await jira.nextIssues();
-      // Success leaves tickets in Work in Progress — skip ones already completed.
-      const issue = issues.find(i => !hasCompleted(i.key));
+      // A ticket carrying the in_pr label is already handled — skip it. Remove the label to rework.
+      const issue = issues.find(i => !i.labels.includes(config.inPrLabel));
       if (!issue) { await sleep(config.pollIntervalMs); continue; }
 
       console.log(`picked ${issue.key}: ${issue.summary}`);

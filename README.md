@@ -18,7 +18,7 @@ projects/              # PROJECTS_DIR (default ../projects) = Claude's cwd + cod
 
 ## How it works
 One long-running process. Each cycle:
-1. Poll Jira for tickets in **Work in Progress** assigned to the bot (`JIRA_BOT_JQL`); pick the first it hasn't already completed.
+1. Poll Jira for tickets in **Work in Progress** assigned to the bot (`JIRA_BOT_JQL`); pick the first **without the `in_pr` label**. (The bot adds `in_pr` once a PR is open; **remove it** — e.g. after QA returns the ticket with comments — to have the bot rework it. The ticket's comments are fed to Claude.)
 2. **Discover** all projects (every git repo cloned in `projects/`) — tickets don't name repos; Claude locates the target.
 3. **The bot owns git**: **every** discovered repo → `fetch`, hard-reset to **`develop`** at origin, `clean` (keeping `.botci.json`). A repo that can't reset (no `develop`) is skipped with a Slack warning.
 4. Generate `.mcp.json` (Serena code-index over all of `projects/`) + workspace `CLAUDE.md`, then run `claude -p` **once**. Claude **locates** the right project(s)/sub-project(s), edits them, and writes its **outcome** to `.bot-meta.json`. The bot PRs whatever actually changed.
@@ -27,7 +27,9 @@ One long-running process. Each cycle:
    - **blocked** (needs another dev's ticket) → move to **Blocked** + a brief comment.
    - **needs-info** (needs specs/answers) → move to **Ready** + a comment with the questions.
 
-   The whole loop is logged — `npm run logs -- --ticket KEY --phase review` shows each round's verdict/items (spot runaway loops). If Claude's branch name already exists (re-run/clash), the bot appends `-2`, `-3`… so the push never collides.
+   The whole loop is logged — `npm run logs -- --ticket KEY --phase review` shows each round's verdict/items (spot runaway loops).
+
+**Branches & reworks:** one branch name per ticket, different content per project. At push time, for each repo Claude changed: if that project already has an **open** PR for the ticket → force-push to its branch and update the PR (no duplicate); otherwise a fresh branch off develop (`-2`/`-3` suffix if the name clashes). On a rework Claude works from develop and the review loop guards against under-reproducing the original change before anything is pushed.
 6. **Slack fires on every event** (pickup + outcome), verbose, private to you. Jira comments stay minimal (the team sees them).
 
 The model only edits files and picks the outcome; it never runs git. The events log doubles as the

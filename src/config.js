@@ -76,4 +76,6 @@ export const config = {
     blocked: process.env.JIRA_STATUS_BLOCKED || 'Blocked',
     ready: process.env.JIRA_STATUS_READY || 'Ready',
   },
+  // Label the bot adds once a PR is open; a WIP ticket carrying it is skipped. Remove it to rework.
+  inPrLabel: process.env.JIRA_IN_PR_LABEL || 'in_pr',
 };

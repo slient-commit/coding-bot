@@ -177,8 +177,10 @@ You assign a ticket to the bot and move it to  →  Work in Progress   (the bot 
 
 - The bot only **transitions** to **Blocked** and **Ready** — set these in `.env` as `JIRA_STATUS_BLOCKED`
   / `JIRA_STATUS_READY` (defaults `Blocked` / `Ready`). It never moves tickets to Test Dev — a human does
-  that after reviewing the PR. Success **leaves the ticket in Work in Progress** and the bot remembers it
-  so it won't re-work it.
+  that after reviewing the PR. Success **leaves the ticket in Work in Progress** and adds the **`in_pr`**
+  label; a WIP ticket carrying `in_pr` is skipped. **To rework a ticket** (e.g. QA returned it to Work in
+  Progress with comments), **remove the `in_pr` label** — the bot reprocesses it, feeds the comments to
+  Claude, and updates the existing PR (no duplicate).
 - **Tickets don't name repos.** Claude reads the summary + description, then uses the code-index to
   locate which project(s)/sub-project(s) the change belongs in and edits them — so the bot must have
   **all** your repos cloned in `projects/` (that's how it knows the universe; see §4). Write a clear
@@ -261,6 +263,7 @@ Reference:
 | `JIRA_BOT_JQL` | *(see §6)* | keep it narrow |
 | `JIRA_STATUS_BLOCKED` | `Blocked` | transition target when blocked by another ticket |
 | `JIRA_STATUS_READY` | `Ready` | transition target for needs-info / technical failures |
+| `JIRA_IN_PR_LABEL` | `in_pr` | label added once a PR is open; a WIP ticket with it is skipped (remove to rework) |
 | `GITEA_BASE_URL` | `https://gitea.your-org.com` | |
 | `GITEA_TOKEN` | *(from 5.2)* | |
 | `GITEA_OWNER` | `oms` | the **org** in the repo URL path (not your username); token must access it |

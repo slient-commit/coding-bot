@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { adfToText } from '../src/jira.js';
 import { createLogger, clip } from '../src/logger.js';
-import { branchName, slugify, normalizeType, nextFreeBranch } from '../src/branch.js';
+import { branchName, slugify, normalizeType, nextFreeBranch, branchMatchesKey } from '../src/branch.js';
 import { parseReview } from '../src/workspace.js';
 
 // adfToText flattens an Atlassian doc to plain text (the ticket description Claude reads).
@@ -34,15 +34,12 @@ const errs = db.prepare("SELECT repo FROM events WHERE level='error'").all();
 assert.deepEqual(errs.map(r => r.repo), ['web']);
 assert.equal(db.prepare('SELECT COUNT(*) c FROM events WHERE ref=?').get('DEV-2').c, 1);
 
-// hasCompleted: true only once a 'done' phase is logged for that ticket (dedupe for WIP tickets).
-const { startRun: startRun2, hasCompleted } = createLogger(':memory:');
-assert.equal(hasCompleted('T-1'), false);
-const r2 = startRun2({ source: 'jira', ref: 'T-1' });
-r2.log('pr', 'opened', null, 'info', 'api');
-assert.equal(hasCompleted('T-1'), false, 'pr alone is not completion');
-r2.log('done', 'opened 1 PR');
-assert.equal(hasCompleted('T-1'), true, 'done marks completion');
-assert.equal(hasCompleted('T-2'), false);
+// branchMatchesKey: KEY must sit on a boundary (so OMNISSIUM-167 ≠ OMNISSIUM-1672).
+assert.ok(branchMatchesKey('fix/OMNISSIUM-1672_crawler', 'OMNISSIUM-1672'));
+assert.ok(branchMatchesKey('chore/OMNISSIUM-1672', 'OMNISSIUM-1672'));
+assert.ok(branchMatchesKey('fix/OMNISSIUM-1672_x-2', 'OMNISSIUM-1672'));
+assert.ok(!branchMatchesKey('fix/OMNISSIUM-16720_x', 'OMNISSIUM-1672'));
+assert.ok(!branchMatchesKey('fix/OMNISSIUM-1673_x', 'OMNISSIUM-1672'));
 
 // branch naming — the canonical example, plus sanitization and fallbacks.
 assert.equal(
