@@ -7,13 +7,16 @@ import { run } from './exec.js';
 const [cmd, ...args] = config.serenaIndexCmd.split(' ');
 
 console.log(`indexing ${config.projectsDir} with Serena… (one-time; reused by every ticket)`);
+console.log('If Serena asks which language servers to enable, pick only the ones you use (e.g. csharp,');
+console.log('python, typescript) and answer N to the rest. This also creates the project config the');
+console.log('per-ticket MCP server needs, so it stops prompting.\n');
 try {
   await run(cmd, [...args, config.projectsDir], {
     cwd: config.projectsDir,
-    stream: true,          // long-running — show progress live
+    interactive: true,     // let Serena prompt (project-config auto-creation) — you run this by hand
     timeoutMs: 3_600_000,  // up to 1h for a full index of all projects
   });
-  console.log(`done. cache under ${config.projectsDir}/.serena (local-only, gitignored).`);
+  console.log(`\ndone. config + cache under ${config.projectsDir}/.serena (local-only, gitignored).`);
 } catch (err) {
   console.error('indexing failed:', err.message);
   process.exit(1);
