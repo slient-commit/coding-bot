@@ -10,7 +10,8 @@ import { notify } from './slack.js';
 import { createLogger } from './logger.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const { startRun } = createLogger(config.logDbPath);
+const { startRun } = createLogger(config.logDbPath,
+  { consoleLevel: config.consoleLevel, activityLevel: config.activityLevel });
 
 // Run each changed repo's tests (every round). Failures are collected, not thrown — they feed the loop.
 async function runTests(changed, log) {
@@ -38,6 +39,7 @@ const countLevels = items => {
 
 // A second Claude reviews the uncommitted diff (read-only) and writes .bot-review.json.
 async function runReview(key, summary, description, changed, testResults, log, round) {
+  log.step('review', `starting reviewer (round ${round})…`);
   await workspace.clearReview(); // never read a prior round's verdict
   const testCtx = testResults.allPass
     ? 'All tests passed.'
@@ -108,6 +110,7 @@ async function runIssue(issue, log) {
   for (const repo of repos) {
     const base = await workspace.baseBranchFor(repo);
     try {
+      log.step('clone', `prepping ${repo} (reset to ${base})…`, null, repo);
       await workspace.ensureAndReset(repo, base);
       bases[repo] = base;
       ready.push(repo);
@@ -149,6 +152,7 @@ async function runIssue(issue, log) {
   let changed = [], testResults = { allPass: false, line: '', failures: [] }, review = { items: [] };
   let approved = false;
   for (let round = 1; round <= config.reviewMaxRounds; round++) {
+    log.step(round === 1 ? 'code' : 'revise', `starting Claude (round ${round})…`);
     const out = await code(round === 1 ? initialPrompt : revisePrompt(review.items, testResults.failures));
     log.log(round === 1 ? 'code' : 'revise', `round ${round} finished`, { outputTail: out });
 
@@ -224,11 +228,13 @@ async function runIssue(issue, log) {
   for (const repo of changed) {
     const dir = join(config.projectsDir, repo);
     if (existing[repo]) {
+      log.step('pr', `force-pushing to existing PR branch ${branch}…`, null, repo);
       await gitea.forcePush(dir, branch, title);          // update the existing PR's branch
       await gitea.updatePR(repo, existing[repo].number, body);
       log.log('pr', `updated ${existing[repo].url}`, { prUrl: existing[repo].url, branch }, 'info', repo);
       prs.push({ repo, url: existing[repo].url, number: existing[repo].number });
     } else {
+      log.step('pr', `creating PR on new branch ${branch}…`, null, repo);
       await gitea.createBranchCommitPush(dir, branch, title);
       const pr = await gitea.createPR(repo, branch, bases[repo], title, body);
       log.log('pr', `opened ${pr.url}`, { prUrl: pr.url, branch }, 'info', repo);
@@ -243,6 +249,7 @@ async function runIssue(issue, log) {
   }
 
   // Mark as handled so polling skips it until a human removes the label to request a rework.
+  log.step('done', `adding ${config.inPrLabel} label + notifying…`);
   await jira.addLabel(key, config.inPrLabel);
   // Minimal Jira comment (team-visible); stay in Work in Progress for human review → Test Dev.
   await jira.comment(key, `Branch \`${branch}\`\nPRs:\n${prs.map(p => `${p.repo}: ${p.url}`).join('\n')}`);

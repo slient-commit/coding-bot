@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 // path from the model's cwd (which is PROJECTS_DIR, not the bot).
 const botRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
+const logLevel = v => ({ low: 1, medium: 2, high: 3 }[String(v || '').toLowerCase()] || 1);
+
 // Validate env once at startup — fail fast and loud if anything is missing.
 const REQUIRED = [
   'JIRA_BASE_URL', 'JIRA_EMAIL', 'JIRA_TOKEN', 'JIRA_BOT_JQL',
@@ -55,6 +57,10 @@ export const config = {
     insecure: process.env.RAVENDB_INSECURE === 'true',     // skip server verification (trusted net)
     database: process.env.RAVENDB_DATABASE || '',
   } : null,
+  // Verbosity knobs: low (1) = current, medium (2) = step messages + live subprocess output,
+  // high (3) = + git substeps + full detail. Console and activity log are independent.
+  consoleLevel: logLevel(process.env.CONSOLE_LOG_LEVEL),
+  activityLevel: logLevel(process.env.ACTIVITY_LOG_LEVEL),
   // Persisted outside the projects/ working copies.
   logDbPath: process.env.LOG_DB_PATH || './data/coding-bot.db',
   logWeb: {

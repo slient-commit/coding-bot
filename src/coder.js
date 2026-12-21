@@ -15,5 +15,6 @@ export async function code(prompt) {
     cwd,
     timeoutMs: config.coderTimeoutMs,
     env: { ...process.env, ANTHROPIC_API_KEY: config.anthropicKey },
+    stream: config.consoleLevel >= 2, // show Claude working live (no long silent gap)
   });
 }

@@ -82,5 +82,17 @@ import('node:child_process').then(async ({ spawnSync }) => {
   assert.notEqual(noDb.status, 0, 'raven must require a database');
   assert.match(noDb.stderr, /no database/);
 
-  console.log('selfcheck ok');
+  // verbosity gating: step() stored only at activityLevel>=2; error() always stored.
+const lo = createLogger(':memory:', { consoleLevel: 1, activityLevel: 1 });
+const rl = lo.startRun({ source: 'jira', ref: 'V-1' });
+rl.step('x', 'step msg');          // verbosity 2 > activityLevel 1 → dropped
+rl.error('x', new Error('boom'));  // severity bypass → stored
+assert.equal(lo.db.prepare("SELECT COUNT(*) c FROM events WHERE ref='V-1'").get().c, 1);
+assert.equal(lo.db.prepare("SELECT phase FROM events WHERE ref='V-1'").get().phase, 'x');
+
+const hi = createLogger(':memory:', { consoleLevel: 1, activityLevel: 2 });
+hi.startRun({ source: 'jira', ref: 'V-2' }).step('x', 'step msg'); // verbosity 2 <= 2 → stored
+assert.equal(hi.db.prepare("SELECT COUNT(*) c FROM events WHERE ref='V-2'").get().c, 1);
+
+console.log('selfcheck ok');
 });

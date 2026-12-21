@@ -7,6 +7,9 @@ import * as gitea from './gitea.js';
 
 const projectsDir = config.projectsDir;
 
+// git wrapper: stream the command's output to the console only at high verbosity.
+const git = (args, opts) => run('git', args, { stream: config.consoleLevel >= 3, ...opts });
+
 // Every project the bot manages = each git repo cloned under projects/. Tickets don't name repos;
 // Claude locates the target itself, so the bot works over the whole discovered set.
 export async function listRepos() {
@@ -36,10 +39,10 @@ export async function ensureAndReset(repo, base) {
     await gitea.cloneBase(repo, dir, base); // clone -b <base>; fails loudly if base is missing
   } else {
     await gitea.setAuthRemote(dir, repo); // ensure fetch/push use the bot token
-    await run('git', ['-C', dir, 'fetch', 'origin']);
-    await run('git', ['-C', dir, 'checkout', '-f', base]); // discard any leftover changes
-    await run('git', ['-C', dir, 'reset', '--hard', `origin/${base}`]);
-    await run('git', ['-C', dir, 'clean', '-fd', '-e', '.botci.json']);
+    await git(['-C', dir, 'fetch', 'origin']);
+    await git(['-C', dir, 'checkout', '-f', base]); // discard any leftover changes
+    await git(['-C', dir, 'reset', '--hard', `origin/${base}`]);
+    await git(['-C', dir, 'clean', '-fd', '-e', '.botci.json']);
   }
   await excludeBotCI(dir);
   return dir;
@@ -51,7 +54,7 @@ export async function ensureAndReset(repo, base) {
 export async function changedRepos(repos) {
   const changed = [];
   for (const repo of repos) {
-    const status = await run('git', ['-C', join(projectsDir, repo), 'status', '--porcelain']);
+    const status = await git(['-C', join(projectsDir, repo), 'status', '--porcelain']);
     if (status.trim()) changed.push(repo);
   }
   return changed;

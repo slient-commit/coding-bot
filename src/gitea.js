@@ -4,6 +4,9 @@ import { branchMatchesKey } from './branch.js';
 
 const { baseUrl, token, owner } = config.gitea;
 
+// git wrapper: stream the command's output to the console only at high verbosity.
+const git = (args, opts) => run('git', args, { stream: config.consoleLevel >= 3, ...opts });
+
 // Clone URL with the token embedded so git auth is non-interactive.
 function cloneUrl(repo) {
   const u = new URL(`${baseUrl}/${owner}/${repo}.git`);
@@ -13,46 +16,46 @@ function cloneUrl(repo) {
 
 // Fresh clone directly on the base branch (fails if the base branch doesn't exist).
 export async function cloneBase(repo, dest, base) {
-  await run('git', ['clone', '-b', base, cloneUrl(repo), dest]);
+  await git(['clone', '-b', base, cloneUrl(repo), dest]);
 }
 
 // Point an existing clone's origin at the token-authed URL, so fetch/push work even when a human
 // cloned the repo without the bot's credentials.
 export async function setAuthRemote(dir, repo) {
-  await run('git', ['-C', dir, 'remote', 'set-url', 'origin', cloneUrl(repo)]);
+  await git(['-C', dir, 'remote', 'set-url', 'origin', cloneUrl(repo)]);
 }
 
 async function commit(dir, message) {
-  await run('git', ['-C', dir, 'add', '-A']);
-  await run('git', ['-C', dir, '-c', 'user.name=coding-bot', '-c', 'user.email=bot@local',
+  await git(['-C', dir, 'add', '-A']);
+  await git(['-C', dir, '-c', 'user.name=coding-bot', '-c', 'user.email=bot@local',
     'commit', '-m', message]);
 }
 
 // New branch off the current (develop) HEAD, commit, push.
 export async function createBranchCommitPush(dir, branch, message) {
-  await run('git', ['-C', dir, 'checkout', '-b', branch]);
+  await git(['-C', dir, 'checkout', '-b', branch]);
   await commit(dir, message);
-  await run('git', ['-C', dir, 'push', 'origin', branch]);
+  await git(['-C', dir, 'push', 'origin', branch]);
 }
 
 // Reuse an existing PR's branch: point it at the new work and force-update (lease-guarded).
 export async function forcePush(dir, branch, message) {
-  await run('git', ['-C', dir, 'checkout', '-B', branch]); // move branch to current (develop+changes) HEAD
+  await git(['-C', dir, 'checkout', '-B', branch]); // move branch to current (develop+changes) HEAD
   await commit(dir, message);
-  await run('git', ['-C', dir, 'fetch', 'origin', branch]).catch(() => {}); // refresh the lease
-  await run('git', ['-C', dir, 'push', '--force-with-lease', 'origin', branch]);
+  await git(['-C', dir, 'fetch', 'origin', branch]).catch(() => {}); // refresh the lease
+  await git(['-C', dir, 'push', '--force-with-lease', 'origin', branch]);
 }
 
 // Does this branch already exist on the remote? (Claude's suggested name may collide with a re-run.)
 export async function remoteBranchExists(dir, branch) {
-  const out = await run('git', ['-C', dir, 'ls-remote', '--heads', 'origin', branch]);
+  const out = await git(['-C', dir, 'ls-remote', '--heads', 'origin', branch]);
   return out.trim().length > 0;
 }
 
 // Return the working copy to base and drop the local feature branch (avoid buildup).
 export async function cleanupBranch(dir, base, branch) {
-  await run('git', ['-C', dir, 'checkout', base]);
-  await run('git', ['-C', dir, 'branch', '-D', branch]).catch(() => {});
+  await git(['-C', dir, 'checkout', base]);
+  await git(['-C', dir, 'branch', '-D', branch]).catch(() => {});
 }
 
 async function giteaApi(method, path, body) {

@@ -40,7 +40,8 @@ export function openDb(path) {
   return db;
 }
 
-export function createLogger(dbPath) {
+// verbosity tiers: 1 low, 2 medium, 3 high.
+export function createLogger(dbPath, { consoleLevel = 1, activityLevel = 1 } = {}) {
   const db = openDb(dbPath);
   const insert = db.prepare(
     `INSERT INTO events (ts, run_id, source, ref, repo, phase, level, message, detail)
@@ -51,20 +52,33 @@ export function createLogger(dbPath) {
   function startRun({ source, ref }) {
     const runId = randomUUID();
 
-    function log(phase, message, detail = null, level = 'info', repo = null) {
+    // Emit an event to each sink it clears: warn/error/fatal always pass (bypass verbosity).
+    function emit(verbosity, phase, message, detail = null, level = 'info', repo = null) {
+      const important = level !== 'info';
+      const toDb = verbosity <= activityLevel || important;
+      const toConsole = verbosity <= consoleLevel || important;
+      if (!toDb && !toConsole) return;
       const ts = new Date().toISOString();
-      insert.run(ts, runId, source, ref, repo, phase, level, message, clip(detail));
-      // Mirror to stdout so journald stays useful for live tailing.
-      const tag = repo ? `${ref}/${repo}` : ref;
-      console.log(`${ts} ${level.toUpperCase()} ${tag} ${phase}: ${message}`);
+      if (toDb) insert.run(ts, runId, source, ref, repo, phase, level, message, clip(detail));
+      if (toConsole) {
+        const tag = repo ? `${ref}/${repo}` : ref;
+        let line = `${ts} ${level.toUpperCase()} ${tag} ${phase}: ${message}`;
+        if (consoleLevel >= 3 && detail) line += ` ${clip(detail)}`;
+        console.log(line);
+      }
     }
+
+    const log = (phase, message, detail, level = 'info', repo = null) =>
+      emit(1, phase, message, detail, level, repo);
 
     return {
       runId,
-      log,
-      warn: (phase, message, detail, repo) => log(phase, message, detail, 'warn', repo),
+      log, // low verbosity (phase boundaries) — unchanged signature
+      step: (phase, message, detail = null, repo = null) => emit(2, phase, message, detail, 'info', repo),
+      trace: (phase, message, detail = null, repo = null) => emit(3, phase, message, detail, 'info', repo),
+      warn: (phase, message, detail, repo) => emit(1, phase, message, detail, 'warn', repo),
       error: (phase, err, repo) =>
-        log(phase, err?.message || String(err), { error: err?.stack || String(err) }, 'error', repo),
+        emit(1, phase, err?.message || String(err), { error: err?.stack || String(err) }, 'error', repo),
     };
   }
 

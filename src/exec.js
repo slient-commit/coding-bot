@@ -6,8 +6,8 @@ export function run(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd: opts.cwd, env: opts.env || process.env });
     let out = '', err = '';
-    child.stdout.on('data', d => (out += d));
-    child.stderr.on('data', d => (err += d));
+    child.stdout.on('data', d => { out += d; if (opts.stream) process.stdout.write(d); });
+    child.stderr.on('data', d => { err += d; if (opts.stream) process.stderr.write(d); });
 
     let timer;
     if (opts.timeoutMs) {

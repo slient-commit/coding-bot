@@ -11,6 +11,6 @@ export async function test(repo) {
   const abs = resolve(join(config.projectsDir, repo));
   const out = await run('docker',
     ['run', '--rm', '-v', `${abs}:/app`, '-w', '/app', cfg.image, 'sh', '-c', cfg.test],
-    { timeoutMs: config.testTimeoutMs });
+    { timeoutMs: config.testTimeoutMs, stream: config.consoleLevel >= 2 });
   return { skipped: false, out };
 }

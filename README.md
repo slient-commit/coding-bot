@@ -83,6 +83,14 @@ ref / repo / since / level.
 Each row: `ts, run_id, source, ref` (ticket), `repo, phase, level, message, detail` (JSON — PR URLs,
 last ~2KB of Claude/test output, error stacks).
 
+**Verbosity** — `CONSOLE_LOG_LEVEL` and `ACTIVITY_LOG_LEVEL` (independent), each `low|medium|high`:
+- **low** (default): phase boundaries only — plus every warn/error (severity always shows).
+- **medium**: + a "starting…" line per stage **and live streaming** of Claude's and Docker's output, so
+  the long `code`/`test` steps aren't silent. Run `CONSOLE_LOG_LEVEL=medium npm start` to watch Claude work.
+- **high**: + live git output and the full `detail` blob.
+
+Set them independently, e.g. keep the console quiet (`low`) but record everything to the DB (`high`).
+
 ## Deploy (Ubuntu, no GUI)
 Needs Node 20.6+, Docker, git, the `claude` CLI, and (for the code-index) `uv`/Serena + language
 servers — see [INSTALL.md](INSTALL.md) for the full setup.

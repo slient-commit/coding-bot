@@ -280,6 +280,8 @@ Reference:
 | `CODER_TIMEOUT_MS` | `1800000` | max per Claude (code/review) step (30 min) |
 | `TEST_TIMEOUT_MS` | `1200000` | max per Docker test run (20 min) |
 | `REVIEW_MAX_ROUNDS` | `4` | worker↔reviewer rounds before opening the PR with unresolved notes |
+| `CONSOLE_LOG_LEVEL` | `low` | `low`\|`medium`\|`high` — medium+ streams Claude/Docker output live |
+| `ACTIVITY_LOG_LEVEL` | `low` | `low`\|`medium`\|`high` — how much detail the SQLite log records |
 | `LOG_DB_PATH` | `./data/coding-bot.db` | log database |
 | `LOG_WEB_HOST` | `127.0.0.1` | **keep localhost** unless you add auth |
 | `LOG_WEB_PORT` | `8787` | log viewer port |
