@@ -167,9 +167,9 @@ export async function writeContextFiles(key, summary, repos, ctx = {}) {
   const ravenJs = join(config.botRoot, 'src', 'raven.js');
   const ravenLine = config.ravendb
     ? `- **RavenDB (read-only)**: inspect real data with ` +
-      `\`node ${ravenJs} query "from Users limit 5" --db <DatabaseName>\` ` +
-      `(also \`get <docId> --db <DatabaseName>\`, \`collections --db <DatabaseName>\`). ` +
-      `There are multiple databases, each for a different purpose — pass \`--db\` for the one this ticket concerns. ` +
+      `\`node ${ravenJs} query "from Users limit 5"\` (also \`get <docId>\`, \`collections\`). ` +
+      `With no \`--db\`, it searches the configured databases in order and prints which one the data came ` +
+      `from (\`// database: <name>\`); pass \`--db <DatabaseName>\` to target one. ` +
       `Read-only — use it to understand data-shaped bugs and migrations.`
     : '';
 

@@ -58,7 +58,8 @@ export const config = {
     certPassword: process.env.RAVENDB_CERT_PASSWORD || '', // only for .pfx; RavenDB certs usually have none
     caPath: process.env.RAVENDB_CA_PATH || '',             // PEM CA to trust the server cert
     insecure: process.env.RAVENDB_INSECURE === 'true',     // skip server verification (trusted net)
-    database: process.env.RAVENDB_DATABASE || '',
+    // Ordered list; get/query try each until one has data. --db overrides to a single one.
+    databases: (process.env.RAVENDB_DATABASE || '').split(',').map(s => s.trim()).filter(Boolean),
   } : null,
   // Verbosity knobs: low (1) = current, medium (2) = step messages + live subprocess output,
   // high (3) = + git substeps + full detail. Console and activity log are independent.

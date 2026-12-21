@@ -1,5 +1,6 @@
 import { request } from 'node:https';
 import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { config } from './config.js';
 
 // Read-only RavenDB client over HTTPS + a PFX client certificate.
@@ -53,29 +54,43 @@ function ravenRequest(method, path, body) {
   });
 }
 
-// Which database to hit: --db flag wins, else the optional RAVENDB_DATABASE default.
-function db(name) {
-  const chosen = name || config.ravendb?.database;
-  if (!chosen) throw new Error('no database: pass --db <name> (or set RAVENDB_DATABASE)');
-  return encodeURIComponent(chosen);
+// A RavenDB response "hit" = at least one document returned.
+export function hasResults(parsed) {
+  return Array.isArray(parsed?.Results) && parsed.Results.length > 0;
 }
 
-// --- read-only operations (each scoped to a database) ---
-const ops = {
-  // get <docId>
-  get: (id, dbName) => ravenRequest('GET', `/databases/${db(dbName)}/docs?id=${encodeURIComponent(id)}`),
-  // query "<RQL>"  (POST is a read in RavenDB's query API)
-  query: (rql, dbName) => ravenRequest('POST', `/databases/${db(dbName)}/queries`, { Query: rql }),
-  // collections — names + counts
-  collections: (_arg, dbName) => ravenRequest('GET', `/databases/${db(dbName)}/collections/stats`),
-};
+// One read call against a specific database.
+function callForDb(cmd, arg, dbName) {
+  const db = encodeURIComponent(dbName);
+  if (cmd === 'get') return ravenRequest('GET', `/databases/${db}/docs?id=${encodeURIComponent(arg)}`);
+  if (cmd === 'query') return ravenRequest('POST', `/databases/${db}/queries`, { Query: arg });
+  return ravenRequest('GET', `/databases/${db}/collections/stats`); // collections
+}
+
+// Try databases in order: first "hit" wins; a missing/empty db falls through. Returns which db answered.
+async function runFallback(dbs, cmd, arg, isHit) {
+  const errors = [];
+  let lastOk = null, lastDb = null;
+  for (const dbName of dbs) {
+    try {
+      const raw = await callForDb(cmd, arg, dbName);
+      let parsed; try { parsed = JSON.parse(raw); } catch { parsed = null; }
+      if (isHit(parsed)) return { dbName, raw, empty: false };
+      lastOk = raw; lastDb = dbName; // db exists but no match
+    } catch (e) {
+      errors.push(`${dbName}: ${e.message.split('\n')[0]}`);
+    }
+  }
+  if (lastOk != null) return { dbName: lastDb, raw: lastOk, empty: true };
+  throw new Error(`no result in any database (tried: ${dbs.join(', ')})\n${errors.join('\n')}`);
+}
 
 async function main() {
   // Pull out --db <name> from anywhere; the rest is: <cmd> [arg]
   const argv = process.argv.slice(2);
-  let dbName;
+  let dbFlag;
   const i = argv.indexOf('--db');
-  if (i !== -1) { dbName = argv[i + 1]; argv.splice(i, 2); }
+  if (i !== -1) { dbFlag = argv[i + 1]; argv.splice(i, 2); }
   const [cmd, arg] = argv;
 
   if (!READ_COMMANDS.has(cmd)) {
@@ -83,14 +98,23 @@ async function main() {
     process.exit(2);
   }
   if ((cmd === 'get' || cmd === 'query') && !arg) {
-    console.error(`usage: raven ${cmd} "<${cmd === 'get' ? 'docId' : 'RQL'}>" --db <DatabaseName>`);
+    console.error(`usage: raven ${cmd} "<${cmd === 'get' ? 'docId' : 'RQL'}>" [--db <DatabaseName>]`);
     process.exit(2);
   }
+
+  // --db forces one database; otherwise search the configured list in order.
+  const dbs = dbFlag ? [dbFlag] : config.ravendb?.databases || [];
+  if (!dbs.length) {
+    console.error('no database: pass --db <name> or set RAVENDB_DATABASE (comma-separated list)');
+    process.exit(2);
+  }
+  const isHit = cmd === 'collections' ? () => true : hasResults; // collections: first db that responds
+
   try {
-    const out = await ops[cmd](arg, dbName);
-    // Pretty-print JSON when possible.
-    try { console.log(JSON.stringify(JSON.parse(out), null, 2)); }
-    catch { console.log(out); }
+    const { dbName, raw, empty } = await runFallback(dbs, cmd, arg, isHit);
+    console.log(`// database: ${dbName}${empty ? ' (no match — empty)' : ''}`);
+    try { console.log(JSON.stringify(JSON.parse(raw), null, 2)); }
+    catch { console.log(raw); }
   } catch (err) {
     console.error(err.message);
     if (/mac verify failure/i.test(err.message)) {
@@ -105,4 +129,5 @@ async function main() {
   }
 }
 
-main();
+// Run only when invoked directly (not when imported, e.g. by tests for hasResults).
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

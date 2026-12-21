@@ -74,6 +74,13 @@ assert.equal(parseReview({ items: [] }).approved, true);
 assert.equal(parseReview({ items: [{ level: 'error', message: 'x' }] }).approved, false);
 assert.equal(parseReview(null).approved, true); // no file/garbage → treated as empty
 
+// hasResults: a RavenDB response is a "hit" only with a non-empty Results array.
+const { hasResults } = await import('../src/raven.js');
+assert.equal(hasResults({ Results: [{ a: 1 }] }), true);
+assert.equal(hasResults({ Results: [] }), false);
+assert.equal(hasResults({}), false);
+assert.equal(hasResults(null), false);
+
 // raven CLI guards: refuses non-read commands, and requires a database.
 import('node:child_process').then(async ({ spawnSync }) => {
   const env = { ...process.env, SKIP_ENV_CHECK: '1' };
