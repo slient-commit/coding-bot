@@ -121,6 +121,15 @@ sudo -u coding-bot git clone -b develop https://gitea.your-org.com/your-org/<rep
 Set `PROJECTS_DIR=/opt/projects` in `.env` (§8). A project missing a `develop` branch is skipped (with a
 Slack warning) rather than blocking tickets. Add a new project later by cloning it here — no config change.
 
+**Then pre-index once** (after cloning the projects and setting `.env`), so Serena doesn't cold-index all
+projects on every ticket (which can time out the coding step):
+```bash
+cd /opt/coding-bot
+sudo -u coding-bot npm run index        # builds projects/.serena cache (local-only, gitignored)
+```
+Re-run it when you add a project (or `SERENA_INDEX_CMD="… serena project index --force-full"` for a clean
+rebuild). The cache survives the per-ticket git reset.
+
 ---
 
 ## 5. Create the API credentials

@@ -22,13 +22,14 @@ export async function listRepos() {
   return repos;
 }
 
-// Make .botci.json local-only without touching the repo: add it to .git/info/exclude.
-async function excludeBotCI(dir) {
+// Keep bot-local files out of git without touching the repo: add them to .git/info/exclude.
+// .botci.json = per-repo test config; .serena/ = Serena's on-disk index cache (must survive resets).
+const LOCAL_IGNORES = ['.botci.json', '.serena/'];
+async function excludeLocal(dir) {
   const ex = join(dir, '.git', 'info', 'exclude');
-  const current = existsSync(ex) ? await readFile(ex, 'utf8') : '';
-  if (!current.split('\n').includes('.botci.json')) {
-    await appendFile(ex, '\n.botci.json\n');
-  }
+  const lines = (existsSync(ex) ? await readFile(ex, 'utf8') : '').split('\n');
+  const missing = LOCAL_IGNORES.filter(p => !lines.includes(p));
+  if (missing.length) await appendFile(ex, '\n' + missing.join('\n') + '\n');
 }
 
 // Bring a persistent working copy to a clean <base> at origin's latest, preserving .botci.json.
@@ -42,9 +43,9 @@ export async function ensureAndReset(repo, base) {
     await git(['-C', dir, 'fetch', 'origin']);
     await git(['-C', dir, 'checkout', '-f', base]); // discard any leftover changes
     await git(['-C', dir, 'reset', '--hard', `origin/${base}`]);
-    await git(['-C', dir, 'clean', '-fd', '-e', '.botci.json']);
+    await git(['-C', dir, 'clean', '-fd', '-e', '.botci.json', '-e', '.serena']);
   }
-  await excludeBotCI(dir);
+  await excludeLocal(dir);
   return dir;
 }
 

@@ -48,6 +48,9 @@ export const config = {
   // Command that launches the Serena code-index MCP server (stdio).
   serenaCmd: process.env.SERENA_CMD ||
     'uvx --from git+https://github.com/oraios/serena serena start-mcp-server --context ide-assistant',
+  // One-time pre-index (npm run index) so per-ticket runs reuse the .serena cache instead of cold-indexing.
+  serenaIndexCmd: process.env.SERENA_INDEX_CMD ||
+    'uvx --from git+https://github.com/oraios/serena serena project index',
   ravendb: process.env.RAVENDB_URL ? {
     url: process.env.RAVENDB_URL.replace(/\/$/, ''),
     certPath: process.env.RAVENDB_CERT_PATH,
