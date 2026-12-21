@@ -77,6 +77,12 @@ export const config = {
   testTimeoutMs: Number(process.env.TEST_TIMEOUT_MS || 1_200_000),
   // Max worker↔reviewer rounds before opening the PR with unresolved notes (anti-infinite-loop).
   reviewMaxRounds: Number(process.env.REVIEW_MAX_ROUNDS || 4),
+  // Regexes (|||-separated) whose matching lines are stripped from test output before logging/review.
+  // Default strips the NuGet audit warning family so pre-existing vulns don't stall the review loop.
+  testFilterPatterns: (process.env.TEST_FILTER_PATTERNS || '')
+    .split('|||').map(s => s.trim()).filter(Boolean).map(s => new RegExp(s)),
+  // Periodic "still running" heartbeat during long code/test steps (ms; 0 disables).
+  heartbeatMs: Number(process.env.HEARTBEAT_MS ?? 60_000),
   // Substring removed from the PR description before the PR is created/updated (e.g. an internal marker).
   prStripString: process.env.PR_STRIP_STRING || '',
   // Headless Claude Code needs unattended permissions. Override via env if you sandbox differently.

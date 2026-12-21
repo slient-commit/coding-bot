@@ -3,6 +3,7 @@ import { adfToText, ticketKeys } from '../src/jira.js';
 import { createLogger, clip } from '../src/logger.js';
 import { branchName, slugify, normalizeType, nextFreeBranch, branchMatchesKey } from '../src/branch.js';
 import { parseReview } from '../src/workspace.js';
+import { filterBuildWarnings } from '../src/filter.js';
 
 // adfToText flattens an Atlassian doc to plain text (the ticket description Claude reads).
 const adf = {
@@ -73,6 +74,22 @@ assert.deepEqual(parseReview({ verdict: 'LGTM' }), { approved: true, items: [] }
 assert.equal(parseReview({ items: [] }).approved, true);
 assert.equal(parseReview({ items: [{ level: 'error', message: 'x' }] }).approved, false);
 assert.equal(parseReview(null).approved, true); // no file/garbage → treated as empty
+
+// filterBuildWarnings: drop NuGet-audit noise, keep real errors + other warnings; collapse blank runs.
+{
+  const raw = [
+    "App.csproj : warning NU1903: Package 'AutoMapper' has a known high severity vulnerability",
+    'Foo.cs(12,5): error CS1002: ; expected',
+    'Bar.cs(3,1): warning CS8602: Dereference of a possibly null reference.',
+    "App.csproj : warning NU1902: Package 'SixLabors.ImageSharp' moderate",
+  ].join('\n');
+  const out = filterBuildWarnings(raw);
+  assert.ok(!/NU1903|NU1902/.test(out), 'NuGet audit lines removed');
+  assert.ok(out.includes('error CS1002'), 'real errors kept');
+  assert.ok(out.includes('CS8602'), 'other warnings kept');
+  // custom pattern can drop CS warnings too
+  assert.ok(!/CS8602/.test(filterBuildWarnings(raw, [/warning CS\d+/])));
+}
 
 // hasResults: a RavenDB response is a "hit" only with a non-empty Results array.
 const { hasResults } = await import('../src/raven.js');

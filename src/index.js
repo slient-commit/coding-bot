@@ -13,13 +13,23 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const { startRun } = createLogger(config.logDbPath,
   { consoleLevel: config.consoleLevel, activityLevel: config.activityLevel });
 
+// Show a periodic "still running" line during long steps so the bot never looks frozen.
+async function withHeartbeat(log, phase, repo, promise) {
+  const t0 = Date.now();
+  const iv = config.heartbeatMs > 0 && setInterval(
+    () => log.log(phase, `still running… ${Math.round((Date.now() - t0) / 1000)}s`, null, 'info', repo),
+    config.heartbeatMs);
+  try { return await promise; }
+  finally { if (iv) clearInterval(iv); }
+}
+
 // Run each changed repo's tests (every round). Failures are collected, not thrown — they feed the loop.
 async function runTests(changed, log) {
   const results = [], failures = [];
   for (const repo of changed) {
     try {
       log.log('test', 'running…', null, 'info', repo);
-      const r = await docker.test(repo);
+      const r = await withHeartbeat(log, 'test', repo, docker.test(repo));
       if (r.skipped) { log.log('test', 'skipped (docs)', null, 'info', repo); results.push(`:page_facing_up: ${repo} (docs)`); }
       else { log.log('test', 'passed', { testTail: r.out }, 'info', repo); results.push(`:white_check_mark: ${repo}`); }
     } catch (err) {
@@ -50,9 +60,11 @@ async function runReview(key, summary, description, changed, testResults, log, r
     `Changed projects: ${changed.join(', ')}.\n${testCtx}\n\n` +
     `Inspect the current diff (\`git diff\` is fine — read only) and the code via the index. ` +
     `Do NOT modify any files. Judge correctness, scope creep, missing/weak tests, and real bugs. ` +
+    `**Ignore pre-existing build warnings and dependency-vulnerability notices (e.g. NuGet NU19xx) and ` +
+    `anything your change didn't introduce — review only this ticket's diff.** ` +
     `Write .bot-review.json at this folder's root: {"verdict":"LGTM"} if it is ready to merge, else ` +
     `{"items":[{"level":"info|warning|error|fatal","message":"specific, actionable"}]}. List only real issues.`;
-  const out = await code(prompt);
+  const out = await withHeartbeat(log, 'review', null, code(prompt));
   const review = await workspace.readBotReview();
   if (!review) {
     log.warn('review', `round ${round}: reviewer produced no parseable output`, { outputTail: out });
@@ -156,9 +168,11 @@ async function runIssue(issue, log) {
   let changed = [], testResults = { allPass: false, line: '', failures: [] }, review = { items: [] };
   let approved = false;
   for (let round = 1; round <= config.reviewMaxRounds; round++) {
-    log.step(round === 1 ? 'code' : 'revise', `starting Claude (round ${round})…`);
-    const out = await code(round === 1 ? initialPrompt : revisePrompt(review.items, testResults.failures));
-    log.log(round === 1 ? 'code' : 'revise', `round ${round} finished`, { outputTail: out });
+    const phase = round === 1 ? 'code' : 'revise';
+    log.step(phase, `starting Claude (round ${round})…`);
+    const out = await withHeartbeat(log, phase, null,
+      code(round === 1 ? initialPrompt : revisePrompt(review.items, testResults.failures)));
+    log.log(phase, `round ${round} finished`, { outputTail: out });
 
     const meta = await workspace.readBotMeta();
     const outcome = meta?.outcome || 'done';
