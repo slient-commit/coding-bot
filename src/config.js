@@ -73,6 +73,8 @@ export const config = {
   testTimeoutMs: Number(process.env.TEST_TIMEOUT_MS || 1_200_000),
   // Max worker↔reviewer rounds before opening the PR with unresolved notes (anti-infinite-loop).
   reviewMaxRounds: Number(process.env.REVIEW_MAX_ROUNDS || 4),
+  // Substring removed from the PR description before the PR is created/updated (e.g. an internal marker).
+  prStripString: process.env.PR_STRIP_STRING || '',
   // Headless Claude Code needs unattended permissions. Override via env if you sandbox differently.
   claudeExtraArgs: (process.env.CLAUDE_EXTRA_ARGS || '--dangerously-skip-permissions')
     .split(' ').filter(Boolean),

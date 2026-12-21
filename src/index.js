@@ -215,6 +215,8 @@ async function runIssue(issue, log) {
     body += '\n\n## Unresolved reviewer notes\n' + review.items.map(i => `- **${i.level}**: ${i.message}`).join('\n');
     log.warn('review', `opened with ${review.items.length} unresolved item(s) after ${config.reviewMaxRounds} rounds`);
   }
+  // Strip the configured marker substring from the PR body before publishing.
+  if (config.prStripString) body = body.split(config.prStripString).join('').trim();
 
   // Reuse an open PR per changed repo (rework), else a fresh branch. Only the repos Claude touched.
   const existing = {}; // repo -> { branch, number, url }
