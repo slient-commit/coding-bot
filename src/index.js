@@ -72,10 +72,12 @@ const revisePrompt = (items, failures) => {
 };
 
 // Move a ticket to Ready (needs human input) and report. Used for needs-info + technical failures.
-async function toReady(key, summary, message, log, { phase = 'skip' } = {}) {
+// Move a ticket to Ready + Slack. Jira is commented ONLY for human-meaningful messages (a question),
+// never for operational/technical failures — the team watches these tickets, keep them quiet.
+async function toReady(key, summary, message, log, { phase = 'skip', comment = false } = {}) {
   log.warn(phase, message);
   await jira.transition(key, config.statuses.ready);
-  await jira.comment(key, message);
+  if (comment) await jira.comment(key, message);
   await notify(`:warning: ${key} *${summary}* — ${message}`);
 }
 
@@ -146,7 +148,7 @@ async function runIssue(issue, log) {
     `code-index to find where this belongs and edit the right files (across projects/sub-projects as ` +
     `needed). Every project you change must have a passing automated test for your change — create the ` +
     `test setup if it has none (see CLAUDE.md "How your work is tested"). Do not run git. Write ` +
-    `.bot-meta.json (outcome done|blocked|needs-info) and, for done, .bot-pr.md (PR description). See CLAUDE.md.`;
+    `.bot-meta.json (outcome done|blocked|needs-info|clarify) and, for done, .bot-pr.md (PR description). See CLAUDE.md.`;
 
   // Worker ↔ reviewer loop: code → test → review → revise, until LGTM (or rounds exhausted).
   let changed = [], testResults = { allPass: false, line: '', failures: [] }, review = { items: [] };
@@ -167,7 +169,17 @@ async function runIssue(issue, log) {
       return;
     }
     if (outcome === 'needs-info') {
-      await toReady(key, summary, meta.message || 'Needs more specification.', log, { phase: 'needs-info' });
+      // A question for the team → comment it on Jira.
+      await toReady(key, summary, meta.message || 'Needs more specification.', log, { phase: 'needs-info', comment: true });
+      return;
+    }
+    if (outcome === 'clarify') {
+      // A clarification/answer (e.g. "it's env config, not code") → comment + Ready.
+      const msg = meta.message || 'Clarification.';
+      log.log('clarify', msg);
+      await jira.transition(key, config.statuses.ready);
+      await jira.comment(key, msg);
+      await notify(`:information_source: ${key} *${summary}* — ${msg}`);
       return;
     }
 
@@ -249,10 +261,9 @@ async function runIssue(issue, log) {
   }
 
   // Mark as handled so polling skips it until a human removes the label to request a rework.
+  // No Jira comment on success — the PR links go to Slack; the in_pr label signals a PR exists.
   log.step('done', `adding ${config.inPrLabel} label + notifying…`);
   await jira.addLabel(key, config.inPrLabel);
-  // Minimal Jira comment (team-visible); stay in Work in Progress for human review → Test Dev.
-  await jira.comment(key, `Branch \`${branch}\`\nPRs:\n${prs.map(p => `${p.repo}: ${p.url}`).join('\n')}`);
   log.log('done', `opened ${prs.length} PR(s) on ${branch}`, { branch, prUrls: prs.map(p => p.url) });
   await notify(
     `:rocket: ${key} *${summary}*\nBranch: \`${branch}\`\nTests: ${testResults.line}\nPRs:\n` +

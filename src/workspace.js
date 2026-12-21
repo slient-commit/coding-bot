@@ -179,9 +179,12 @@ else untouched. If you can't confidently locate it, use \`needs-info\` below ins
   { "outcome": "blocked", "message": "Needs OMNISSIUM-1600 (auth refactor, @dev) merged first." }
   // you need answers/specs before you can implement it:
   { "outcome": "needs-info", "message": "Which roles see the admin panel? Expected error copy?" }
+  // it's NOT a code change, or you're answering a question in the comments:
+  { "outcome": "clarify", "message": "Not a code bug — the API 500s because RAVENDB_URL is unset in dev. No code change needed." }
   \`\`\`
-  \`type\` ∈ feat|fix|chore|refactor|docs|test|perf|build|ci|style. For \`blocked\`/\`needs-info\`,
-  don't change code — just write the file. Keep \`message\` short and specific.
+  \`type\` ∈ feat|fix|chore|refactor|docs|test|perf|build|ci|style. For \`blocked\`/\`needs-info\`/\`clarify\`,
+  don't change code — just write the file. These three post a comment to the ticket (watched by the team),
+  so write \`message\` as a clear question, answer, or clarification for a human — short and specific.
 - For a \`done\` outcome, also write **\`.bot-pr.md\`** — the pull-request description: what you changed
   and why, in clear prose/bullets. **No signature, no "automated change" boilerplate.** This becomes the
   PR body verbatim.

@@ -170,10 +170,16 @@ The bot fits your existing workflow (**Ready, Work in Progress, Blocked, Test De
 ```
 You assign a ticket to the bot and move it to  →  Work in Progress   (the bot picks it up)
   ├─ Claude implements it   → opens PR(s), STAYS in Work in Progress  (you review PR → Test Dev)
-  ├─ Claude is blocked by another ticket        → Blocked  + brief comment
-  ├─ Claude needs specs/answers                 → Ready    + comment with questions
-  └─ Technical failure (tests fail, no .botci…) → Ready    + short comment
+  ├─ Claude is blocked by another ticket        → Blocked  + comment (clarification)
+  ├─ Claude needs specs/answers                 → Ready    + comment (the question)
+  ├─ Claude clarifies / answers (e.g. env       → Ready    + comment (clarification/answer)
+  │   config, not a code bug)
+  └─ Technical failure (tests fail, no .botci…) → Ready    + NO comment (Slack only)
 ```
+
+**Jira comments are reserved for a question, an answer, or a clarification** (the three middle cases) —
+the team watches these tickets. Everything operational (PR links on success, test failures, bot/git
+errors) goes to **Slack only**, never Jira.
 
 - The bot only **transitions** to **Blocked** and **Ready** — set these in `.env` as `JIRA_STATUS_BLOCKED`
   / `JIRA_STATUS_READY` (defaults `Blocked` / `Ready`). It never moves tickets to Test Dev — a human does

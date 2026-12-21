@@ -26,6 +26,9 @@ One long-running process. Each cycle:
    - **done** → **worker↔reviewer loop**: each round tests the changed repos (Docker) and a second Claude reviews the diff, returning `LGTM` or leveled items (`info`/`warning`/`error`/`fatal`). The worker addresses any items; repeat until **LGTM + tests pass** (or `REVIEW_MAX_ROUNDS`). Then open one branch `<type>/<TICKET>_<slug>` off develop, push + PR per repo into develop, cross-link. PR **title** `KEY: type: summary`, **body** written by Claude (`.bot-pr.md`, no signature). **Ticket stays in Work in Progress** (a human reviews → Test Dev). Rounds exhausted with tests green → PR opens with an *Unresolved reviewer notes* section; tests still red → **Ready**.
    - **blocked** (needs another dev's ticket) → move to **Blocked** + a brief comment.
    - **needs-info** (needs specs/answers) → move to **Ready** + a comment with the questions.
+   - **clarify** (not a code change — e.g. "it's env config, not a code bug" — or answering a question in the comments) → move to **Ready** + that comment.
+
+   **Jira comments are reserved for a question / answer / clarification** (the three outcomes above) — the team watches these tickets, so everything operational (PR links on success, test failures, bot/git errors) goes to **Slack only**, never Jira.
 
    The whole loop is logged — `npm run logs -- --ticket KEY --phase review` shows each round's verdict/items (spot runaway loops).
 
