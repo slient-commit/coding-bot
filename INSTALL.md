@@ -191,8 +191,11 @@ the team watches these tickets. Everything operational (PR links on success, tes
 errors) goes to **Slack only**, never Jira.
 
 - The bot only **transitions** to **Blocked** and **Ready** — set these in `.env` as `JIRA_STATUS_BLOCKED`
-  / `JIRA_STATUS_READY` (defaults `Blocked` / `Ready`). It never moves tickets to Test Dev — a human does
-  that after reviewing the PR. Success **leaves the ticket in Work in Progress** and adds the **`in_pr`**
+  / `JIRA_STATUS_READY` (defaults `Blocked` / `Ready`). **Your workflow must allow Work in Progress →
+  Ready and Work in Progress → Blocked** transitions — otherwise the bot can't move a finished/failed
+  ticket out of WIP and would re-pick it forever; as a safety net it then **parks the ticket with the
+  `bot_hold` label** (skipped by polling) and warns. Remove `bot_hold` after you fix the cause. It never
+  moves tickets to Test Dev — a human does that after reviewing the PR. Success **leaves the ticket in Work in Progress** and adds the **`in_pr`**
   label; a WIP ticket carrying `in_pr` is skipped. **To rework a ticket** (e.g. QA returned it to Work in
   Progress with comments), **remove the `in_pr` label** — the bot reprocesses it, feeds the comments to
   Claude, and updates the existing PR (no duplicate).
@@ -279,6 +282,7 @@ Reference:
 | `JIRA_STATUS_BLOCKED` | `Blocked` | transition target when blocked by another ticket |
 | `JIRA_STATUS_READY` | `Ready` | transition target for needs-info / technical failures |
 | `JIRA_IN_PR_LABEL` | `in_pr` | label added once a PR is open; a WIP ticket with it is skipped (remove to rework) |
+| `JIRA_HOLD_LABEL` | `bot_hold` | label the bot parks a ticket with when it can't transition it out of WIP (no WIP→Ready/Blocked transition); skipped by polling. Remove to retry |
 | `GITEA_BASE_URL` | `https://gitea.your-org.com` | |
 | `GITEA_TOKEN` | *(from 5.2)* | |
 | `GITEA_OWNER` | `oms` | the **org** in the repo URL path (not your username); token must access it |

@@ -4,6 +4,7 @@ import { createLogger, clip } from '../src/logger.js';
 import { branchName, slugify, normalizeType, nextFreeBranch, branchMatchesKey } from '../src/branch.js';
 import { parseReview } from '../src/workspace.js';
 import { filterBuildWarnings } from '../src/filter.js';
+import { isHandled } from '../src/config.js';
 
 // adfToText flattens an Atlassian doc to plain text (the ticket description Claude reads).
 const adf = {
@@ -90,6 +91,12 @@ assert.equal(parseReview(null).approved, true); // no file/garbage → treated a
   // custom pattern can drop CS warnings too
   assert.ok(!/CS8602/.test(filterBuildWarnings(raw, [/warning CS\d+/])));
 }
+
+// isHandled: skip tickets carrying in_pr (PR open) or bot_hold (parked); process others.
+assert.equal(isHandled(['in_pr']), true);
+assert.equal(isHandled(['bot_hold']), true);
+assert.equal(isHandled(['bug', 'repo-api']), false);
+assert.equal(isHandled([]), false);
 
 // hasResults: a RavenDB response is a "hit" only with a non-empty Results array.
 const { hasResults } = await import('../src/raven.js');

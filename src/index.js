@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { config } from './config.js';
+import { config, isHandled } from './config.js';
 import * as jira from './jira.js';
 import * as gitea from './gitea.js';
 import * as workspace from './workspace.js';
@@ -85,11 +85,22 @@ const revisePrompt = (items, failures) => {
 };
 
 // Move a ticket to Ready (needs human input) and report. Used for needs-info + technical failures.
+// Transition a ticket out of Work in Progress. If the workflow has no such transition, PARK it with the
+// hold label so polling never re-picks it (prevents the infinite 30-min retry loop). Best-effort.
+async function moveOut(key, status, log, phase) {
+  try {
+    await jira.transition(key, status);
+  } catch (err) {
+    log.warn(phase, `couldn't transition to ${status} (${err.message.split('\n')[0]}); parking with ${config.holdLabel}`);
+    await jira.addLabel(key, config.holdLabel).catch(() => {});
+  }
+}
+
 // Move a ticket to Ready + Slack. Jira is commented ONLY for human-meaningful messages (a question),
 // never for operational/technical failures — the team watches these tickets, keep them quiet.
 async function toReady(key, summary, message, log, { phase = 'skip', comment = false } = {}) {
   log.warn(phase, message);
-  await jira.transition(key, config.statuses.ready);
+  await moveOut(key, config.statuses.ready, log, phase);
   if (comment) await jira.comment(key, message);
   await notify(`:warning: ${key} *${summary}* — ${message}`);
 }
@@ -179,7 +190,7 @@ async function runIssue(issue, log) {
     if (outcome === 'blocked') {
       const msg = meta.message || 'Blocked on another ticket.';
       log.log('blocked', msg);
-      await jira.transition(key, config.statuses.blocked);
+      await moveOut(key, config.statuses.blocked, log, 'blocked');
       await jira.comment(key, msg);
       await notify(`:no_entry: ${key} *${summary}* — BLOCKED: ${msg}`);
       return;
@@ -193,7 +204,7 @@ async function runIssue(issue, log) {
       // A clarification/answer (e.g. "it's env config, not code") → comment + Ready.
       const msg = meta.message || 'Clarification.';
       log.log('clarify', msg);
-      await jira.transition(key, config.statuses.ready);
+      await moveOut(key, config.statuses.ready, log, 'clarify');
       await jira.comment(key, msg);
       await notify(`:information_source: ${key} *${summary}* — ${msg}`);
       return;
@@ -294,8 +305,8 @@ async function main() {
   for (;;) {
     try {
       const issues = await jira.nextIssues();
-      // A ticket carrying the in_pr label is already handled — skip it. Remove the label to rework.
-      const issue = issues.find(i => !i.labels.includes(config.inPrLabel));
+      // Skip tickets the bot already handled (in_pr = PR open; bot_hold = parked). Remove the label to retry.
+      const issue = issues.find(i => !isHandled(i.labels));
       if (!issue) { await sleep(config.pollIntervalMs); continue; }
 
       console.log(`picked ${issue.key}: ${issue.summary}`);

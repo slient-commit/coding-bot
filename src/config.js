@@ -27,6 +27,11 @@ if (process.env.RAVENDB_URL && !process.env.RAVENDB_CERT_PATH && !process.env.SK
   process.exit(1);
 }
 
+// Has the bot already handled this ticket? (open PR → in_pr; parked after a failed transition → hold.)
+export function isHandled(labels = []) {
+  return labels.includes(config.inPrLabel) || labels.includes(config.holdLabel);
+}
+
 export const config = {
   jira: {
     baseUrl: (process.env.JIRA_BASE_URL || '').replace(/\/$/, ''),
@@ -96,4 +101,7 @@ export const config = {
   },
   // Label the bot adds once a PR is open; a WIP ticket carrying it is skipped. Remove it to rework.
   inPrLabel: process.env.JIRA_IN_PR_LABEL || 'in_pr',
+  // Parked here when the bot can't transition a ticket out of Work in Progress (e.g. no WIP→Ready
+  // transition), so polling doesn't re-pick it forever. Remove it (after fixing the cause) to retry.
+  holdLabel: process.env.JIRA_HOLD_LABEL || 'bot_hold',
 };
