@@ -82,6 +82,8 @@ export const config = {
   testTimeoutMs: Number(process.env.TEST_TIMEOUT_MS || 1_200_000),
   // Max worker↔reviewer rounds before opening the PR with unresolved notes (anti-infinite-loop).
   reviewMaxRounds: Number(process.env.REVIEW_MAX_ROUNDS || 4),
+  // Poll open PRs for human reviews and auto-rework the branch to address them.
+  prReviewPoll: (process.env.PR_REVIEW_POLL || 'true') !== 'false',
   // Regexes (|||-separated) whose matching lines are stripped from test output before logging/review.
   // Default strips the NuGet audit warning family so pre-existing vulns don't stall the review loop.
   testFilterPatterns: (process.env.TEST_FILTER_PATTERNS || '')

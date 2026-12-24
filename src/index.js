@@ -10,8 +10,50 @@ import { notify } from './slack.js';
 import { createLogger } from './logger.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const { startRun } = createLogger(config.logDbPath,
+const { startRun, getHandledReview, setHandledReview } = createLogger(config.logDbPath,
   { consoleLevel: config.consoleLevel, activityLevel: config.activityLevel });
+
+// Scan the bot's open PRs for new human reviews (request-changes/comment). Returns the first ticket
+// with an unhandled review to rework, or null. Dedup by review id (monotonic) per ticket.
+async function findReviewRework() {
+  if (!config.prReviewPoll) return null;
+  const byKey = new Map(); // key -> [{ repo, number, ...review }]
+  for (const repo of await workspace.listRepos()) {
+    let prs;
+    try { prs = await gitea.listOpenPrs(repo); } catch { continue; }
+    for (const pr of prs) {
+      const key = jira.ticketKeys(pr.branch)[0];
+      if (!key) continue; // not a ticket branch
+      let reviews;
+      try { reviews = await gitea.prReviews(repo, pr.number); } catch { continue; }
+      if (!reviews.length) continue;
+      if (!byKey.has(key)) byKey.set(key, []);
+      for (const r of reviews) byKey.get(key).push({ repo, number: pr.number, ...r });
+    }
+  }
+  for (const [key, reviews] of byKey) {
+    const handled = getHandledReview(key);
+    const fresh = reviews.filter(r => r.id > handled);
+    if (!fresh.length) continue;
+    const maxId = Math.max(...reviews.map(r => r.id));
+    const feedback = await formatReviewFeedback(fresh);
+    return { key, maxId, feedback };
+  }
+  return null;
+}
+
+async function formatReviewFeedback(fresh) {
+  const parts = [];
+  for (const r of fresh) {
+    let block = `- ${r.user} (${r.state}) on ${r.repo} PR #${r.number}: ${r.body || '(see inline comments)'}`;
+    if (r.commentsCount) {
+      const cs = await gitea.prReviewComments(r.repo, r.number, r.id).catch(() => []);
+      for (const c of cs) block += `\n    • ${c.path}${c.line ? ':' + c.line : ''} — ${c.body}`;
+    }
+    parts.push(block);
+  }
+  return parts.join('\n');
+}
 
 // Show a periodic "still running" line during long steps so the bot never looks frozen.
 async function withHeartbeat(log, phase, repo, promise) {
@@ -105,10 +147,10 @@ async function toReady(key, summary, message, log, { phase = 'skip', comment = f
   await notify(`:warning: ${key} *${summary}* — ${message}`);
 }
 
-async function processIssue(issue) {
+async function processIssue(issue, opts = {}) {
   const log = startRun({ source: 'jira', ref: issue.key });
   try {
-    await runIssue(issue, log);
+    await runIssue(issue, log, opts);
   } catch (err) {
     // Technical failure the bot can't resolve (git/config/etc.) → Ready for a human.
     log.error('error', err);
@@ -117,8 +159,9 @@ async function processIssue(issue) {
   }
 }
 
-async function runIssue(issue, log) {
+async function runIssue(issue, log, opts = {}) {
   const { key, summary, description } = issue;
+  const prReview = opts.prReview?.feedback || null;
 
   // Tickets don't name repos — the bot works over every project cloned in projects/.
   const repos = await workspace.listRepos();
@@ -161,14 +204,20 @@ async function runIssue(issue, log) {
   }).catch(() => []);
   log.step('resolve', `related: ${related.length} ticket(s)`);
 
-  // All of it goes into CLAUDE.md so every worker/reviewer/revise round reads the same full context.
-  await workspace.writeContextFiles(key, summary, ready, { description, comments: discussion, related });
+  if (prReview) log.step('resolve', 'reworking from a PR review');
 
+  // All of it goes into CLAUDE.md so every worker/reviewer/revise round reads the same full context.
+  await workspace.writeContextFiles(key, summary, ready, { description, comments: discussion, related, prReview });
+
+  const prReviewLine = prReview
+    ? `A human REVIEWED the open PR — see CLAUDE.md "PR review feedback" and address every point.\n\n`
+    : '';
   const initialPrompt =
     `Jira ${key}: ${summary}. **Read CLAUDE.md** for the full ticket description, the discussion, and the ` +
     `related (parent/dependency) tickets — use them for scope; don't guess beyond what they say.\n\n` +
+    prReviewLine +
     `If this ticket already has an open PR, treat this as a REWORK: reproduce the COMPLETE change (from ` +
-    `the develop baseline) incorporating the discussion — do not assume prior work exists.\n\n` +
+    `the develop baseline) incorporating the discussion${prReview ? ' and the PR review feedback' : ''} — do not assume prior work exists.\n\n` +
     `The ticket does not name a project. All projects are checked out as subfolders here — use the ` +
     `code-index to find where this belongs and edit the right files (across projects/sub-projects as ` +
     `needed). Every project you change must have a passing automated test for your change — create the ` +
@@ -289,6 +338,11 @@ async function runIssue(issue, log) {
     for (const p of prs) await gitea.commentOnPR(p.repo, p.number, `Part of Jira ${key}. Related PRs:\n${links}`);
   }
 
+  // If this was a rework from a PR review, nudge the reviewer on each updated PR (don't auto-dismiss).
+  if (prReview) {
+    for (const p of prs) await gitea.commentOnPR(p.repo, p.number, 'Addressed the review feedback — please re-review.').catch(() => {});
+  }
+
   // Mark as handled so polling skips it until a human removes the label to request a rework.
   // No Jira comment on success — the PR links go to Slack; the in_pr label signals a PR exists.
   log.step('done', `adding ${config.inPrLabel} label + notifying…`);
@@ -304,8 +358,19 @@ async function main() {
   console.log(`coding-bot up. polling every ${config.pollIntervalMs}ms. projects: ${config.projectsDir}`);
   for (;;) {
     try {
+      // 1. A new human review on an open PR → rework it (bypasses the in_pr gate). Priority over new work.
+      const rework = await findReviewRework().catch(e => (console.error('pr-review scan:', e.message), null));
+      if (rework) {
+        console.log(`rework ${rework.key} from PR review`);
+        await notify(`:speech_balloon: ${rework.key} — new PR review, reworking`);
+        const issue = await jira.issueByKey(rework.key);
+        await processIssue(issue, { prReview: rework });
+        setHandledReview(rework.key, rework.maxId); // mark handled regardless of outcome (no re-trigger loop)
+        continue;
+      }
+
+      // 2. New work: the oldest Work-in-Progress ticket the bot hasn't handled.
       const issues = await jira.nextIssues();
-      // Skip tickets the bot already handled (in_pr = PR open; bot_hold = parked). Remove the label to retry.
       const issue = issues.find(i => !isHandled(i.labels));
       if (!issue) { await sleep(config.pollIntervalMs); continue; }
 

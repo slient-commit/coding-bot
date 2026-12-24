@@ -35,6 +35,8 @@ One long-running process. Each cycle:
    The whole loop is logged — `npm run logs -- --ticket KEY --phase review` shows each round's verdict/items (spot runaway loops).
 
 **Branches & reworks:** one branch name per ticket, different content per project. At push time, for each repo Claude changed: if that project already has an **open** PR for the ticket → force-push to its branch and update the PR (no duplicate); otherwise a fresh branch off develop (`-2`/`-3` suffix if the name clashes). On a rework Claude works from develop and the review loop guards against under-reproducing the original change before anything is pushed.
+
+**Rework triggers:** (1) remove the `in_pr` label, or (2) **leave a review on the open PR** — the bot polls its open PRs and, on a new *Request-changes* or *Comment* review, reworks the branch to address it (the review body + inline comments go into Claude's context), force-pushes, and comments "please re-review". Approvals do nothing. Dedup is by review id, so the same review isn't redone. Disable with `PR_REVIEW_POLL=false`.
 6. **Slack fires on every event** (pickup + outcome), verbose, private to you. Jira comments stay minimal (the team sees them).
 
 The model only edits files and picks the outcome; it never runs git. The events log doubles as the

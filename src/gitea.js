@@ -1,6 +1,6 @@
 import { config } from './config.js';
 import { run } from './exec.js';
-import { branchMatchesKey } from './branch.js';
+import { branchMatchesKey, isActionableReview } from './branch.js';
 
 const { baseUrl, token, owner } = config.gitea;
 
@@ -83,7 +83,25 @@ export async function updatePR(repo, number, body) {
 
 // Open PR for this ticket in a repo (matched by the branch name), or null.
 export async function listOpenPrForKey(repo, key) {
+  const pr = (await listOpenPrs(repo)).find(p => branchMatchesKey(p.branch, key));
+  return pr || null;
+}
+
+export async function listOpenPrs(repo) {
   const prs = await giteaApi('GET', `/repos/${owner}/${repo}/pulls?state=open&limit=50`);
-  const pr = (prs || []).find(p => branchMatchesKey(p.head?.ref || '', key));
-  return pr ? { branch: pr.head.ref, number: pr.number, url: pr.html_url } : null;
+  return (prs || []).map(p => ({ number: p.number, branch: p.head?.ref || '', url: p.html_url }));
+}
+
+// Actionable (request-changes/comment, non-dismissed, has content) reviews on a PR, newest id first.
+export async function prReviews(repo, number) {
+  const reviews = await giteaApi('GET', `/repos/${owner}/${repo}/pulls/${number}/reviews`);
+  return (reviews || [])
+    .filter(isActionableReview)
+    .map(r => ({ id: r.id, state: r.state, body: r.body || '', user: r.user?.login || 'reviewer', commentsCount: r.comments_count || 0 }))
+    .sort((a, b) => b.id - a.id);
+}
+
+export async function prReviewComments(repo, number, reviewId) {
+  const comments = await giteaApi('GET', `/repos/${owner}/${repo}/pulls/${number}/reviews/${reviewId}/comments`);
+  return (comments || []).map(c => ({ path: c.path, line: c.new_position ?? c.position, body: c.body || '' }));
 }

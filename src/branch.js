@@ -41,4 +41,10 @@ export function branchMatchesKey(ref, key) {
   return new RegExp(`(^|/)${k}(_|-|$)`).test(ref);
 }
 
+// A PR review worth reworking: a non-dismissed request-changes/comment review that has content.
+export function isActionableReview(r) {
+  const hasContent = Boolean(r.body && r.body.trim()) || (r.comments_count || 0) > 0;
+  return !r.dismissed && (r.state === 'REQUEST_CHANGES' || r.state === 'COMMENT') && hasContent;
+}
+
 export { TYPES };

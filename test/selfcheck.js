@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { adfToText, ticketKeys } from '../src/jira.js';
 import { createLogger, clip } from '../src/logger.js';
-import { branchName, slugify, normalizeType, nextFreeBranch, branchMatchesKey } from '../src/branch.js';
+import { branchName, slugify, normalizeType, nextFreeBranch, branchMatchesKey, isActionableReview } from '../src/branch.js';
 import { parseReview } from '../src/workspace.js';
 import { filterBuildWarnings } from '../src/filter.js';
 import { isHandled } from '../src/config.js';
@@ -91,6 +91,13 @@ assert.equal(parseReview(null).approved, true); // no file/garbage → treated a
   // custom pattern can drop CS warnings too
   assert.ok(!/CS8602/.test(filterBuildWarnings(raw, [/warning CS\d+/])));
 }
+
+// isActionableReview: request-changes/comment with content triggers a rework; approvals/dismissed/empty don't.
+assert.equal(isActionableReview({ state: 'REQUEST_CHANGES', body: 'fix X' }), true);
+assert.equal(isActionableReview({ state: 'COMMENT', body: '', comments_count: 2 }), true);
+assert.equal(isActionableReview({ state: 'APPROVED', body: 'lgtm' }), false);
+assert.equal(isActionableReview({ state: 'REQUEST_CHANGES', body: 'x', dismissed: true }), false);
+assert.equal(isActionableReview({ state: 'COMMENT', body: '  ', comments_count: 0 }), false);
 
 // isHandled: skip tickets carrying in_pr (PR open) or bot_hold (parked); process others.
 assert.equal(isHandled(['in_pr']), true);

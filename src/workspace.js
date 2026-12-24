@@ -141,8 +141,9 @@ async function describeTests(repos) {
 }
 
 // Build the ticket-context sections (full description, discussion, related tickets) for CLAUDE.md.
-function contextSections({ description, comments = [], related = [] }) {
+function contextSections({ description, comments = [], related = [], prReview = null }) {
   let s = '';
+  if (prReview) s += `\n## PR review feedback (address every point — a human reviewed the open PR)\n${prReview}\n`;
   if (description) s += `\n## Ticket\n${description}\n`;
   if (comments.length) {
     s += `\n## Discussion (comments)\n` + comments.map(c => `- **${c.author}:** ${c.body}`).join('\n') + '\n';

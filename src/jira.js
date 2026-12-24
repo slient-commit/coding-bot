@@ -54,6 +54,17 @@ export async function getIssue(key, fields) {
   return jira(`/rest/api/3/issue/${encodeURIComponent(key)}?fields=${fields}`);
 }
 
+// Fetch one issue in the same shape nextIssues returns (for PR-review-triggered reworks).
+export async function issueByKey(key) {
+  const issue = await getIssue(key, 'summary,description,labels');
+  return {
+    key: issue.key,
+    summary: issue.fields.summary,
+    description: adfToText(issue.fields.description),
+    labels: issue.fields.labels || [],
+  };
+}
+
 // Extract Jira issue keys (PROJECT-123) from free text, de-duped, order-preserving.
 export function ticketKeys(text) {
   const out = [];

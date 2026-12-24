@@ -36,6 +36,7 @@ export function openDb(path) {
     CREATE INDEX IF NOT EXISTS idx_events_ref  ON events(ref);
     CREATE INDEX IF NOT EXISTS idx_events_repo ON events(repo);
     CREATE INDEX IF NOT EXISTS idx_events_ts   ON events(ts);
+    CREATE TABLE IF NOT EXISTS handled_reviews (ref TEXT PRIMARY KEY, last_review_id INTEGER);
   `);
   return db;
 }
@@ -82,7 +83,15 @@ export function createLogger(dbPath, { consoleLevel = 1, activityLevel = 1 } = {
     };
   }
 
-  return { db, startRun };
+  // Highest PR-review id already reworked for a ticket (0 if none) — dedup for the review trigger.
+  const getReviewStmt = db.prepare('SELECT last_review_id AS id FROM handled_reviews WHERE ref = ?');
+  const setReviewStmt = db.prepare(
+    'INSERT INTO handled_reviews (ref, last_review_id) VALUES (?, ?) ' +
+    'ON CONFLICT(ref) DO UPDATE SET last_review_id = excluded.last_review_id');
+  const getHandledReview = ref => getReviewStmt.get(ref)?.id ?? 0;
+  const setHandledReview = (ref, id) => setReviewStmt.run(ref, id);
+
+  return { db, startRun, getHandledReview, setHandledReview };
 }
 
 export { clip };
